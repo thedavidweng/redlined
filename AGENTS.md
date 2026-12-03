@@ -1,3 +1,9 @@
+# redlined
+
+- Run `mise run gate` before every push (`hk.pkl` enforces this on `pre-push`).
+- Keep this single root `AGENTS.md`; never add `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, or `.clinerules`.
+- Standards baseline: `thedavidweng/home` (`docs/standards.md`).
+
 Redlined is a public design series: before/after redesigns of real products' UI/UX, posted on X.
 Each product folder holds a 1:1 mock and one subfolder per improvement ("redline").
 No build step locally; pages open from disk. Pushing to main deploys to GitHub Pages via `_tools/build.py`. Python and Playwright run via `uv`.
