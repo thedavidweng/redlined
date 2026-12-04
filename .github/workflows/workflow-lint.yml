@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   workflow-lint:
-    name: Workflow lint
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
