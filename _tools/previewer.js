@@ -93,7 +93,7 @@
   // No redlines yet: the page still opens, and "Try it live" opens the plain mock.
   function showNone() {
     $('#title').textContent = 'No redlines yet';
-    $('#caption').textContent = 'The mock is not calibrated against the real app yet. You can still try the map.';
+    $('#caption').textContent = 'The mock is not calibrated against the real app yet. You can still try the mock.';
     $('#live').href = 'mock/index.html';
     for (const id of ['#n', '#original', '#replay-btn', 'nav']) $(id).style.display = 'none';
     stage.remove();

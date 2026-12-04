@@ -44,10 +44,12 @@ async def shoot(product, state, w, h, scale, out):
         await page.goto(harness.as_uri())
         frame = page.frames[1]
         handle = f'globalThis.{product.capitalize()}Map'  # the product's map handle: LimeMap, ModoMap, ... (see lime/mock/app.js)
-        await frame.wait_for_function(handle)
+        await frame.wait_for_function('document.readyState === "complete"')
         await frame.evaluate('document.fonts.ready')
-        # Style loaded, camera still, nothing fading: MapLibre's own "idle".
-        await frame.evaluate(f'(M => new Promise(r => {{ const go = () => M.loaded() && !M.isMoving() ? r() : M.once("idle", go); go(); }}))({handle})')
+        # Products without a map (Beli) expose no handle and have nothing to wait for.
+        if await frame.evaluate(f'typeof {handle} !== "undefined"'):
+            # Style loaded, camera still, nothing fading: MapLibre's own "idle".
+            await frame.evaluate(f'(M => new Promise(r => {{ const go = () => M.loaded() && !M.isMoving() ? r() : M.once("idle", go); go(); }}))({handle})')
         # Screenshot until two in a row are identical (late glyphs or tiles), so a re-run gives the same pixels.
         last = None
         for _ in range(10):
