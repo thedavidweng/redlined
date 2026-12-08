@@ -9,9 +9,9 @@
   $('#product').innerHTML = `<b>${name}</b>${rest.map(part => ` ${part}`).join('')}`;
 
   const seg = $('#seg'), screen = $('#screen'), stage = $('#stage'), empty = $('#empty');
-  for (const { folder, n } of redlines) {
+  for (const { folder, n, title } of redlines) {
     const b = document.createElement('button');
-    b.textContent = `${n}: ${folder}`;
+    b.textContent = `${n}. ${title}`;
     b.dataset.folder = folder;
     b.addEventListener('click', () => go(folder));
     seg.append(b);
@@ -93,7 +93,7 @@
   // No redlines yet: the page still opens, and "Try it live" opens the plain mock.
   function showNone() {
     $('#title').textContent = 'No redlines yet';
-    $('#caption').textContent = 'The mock is not calibrated against the real app yet. You can still try the mock.';
+    $('#caption').textContent = 'Redesigns for this product are coming. You can try the current app replica now.';
     $('#live').href = 'mock/index.html';
     for (const id of ['#n', '#original', '#replay-btn', 'nav']) $(id).style.display = 'none';
     stage.remove();
