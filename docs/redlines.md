@@ -24,7 +24,7 @@ Every page must work when opened straight from disk (`file://`), so: classic `<s
 
 ## Numbering
 
-Every redline has a number: its 1-based position in the generated list (README table order, then unlisted folders). That number is also the two-digit prefix of the folder name, so `4` is `04-feat-order-details`. The README table's `#` column shows it beside the folder, the previewer labels each redline `<n>. <title>`, and the clip shows the number alone. The stage adds it to clips automatically. Reordering means renaming the folders whose number changed and re-recording those clips.
+Reordering means renaming the affected folders, updating the product README table and re-recording those clips. Run `mise run sync-check` to catch mismatches.
 
 ## Add a product
 
