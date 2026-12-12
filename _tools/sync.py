@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = re.compile(r'^\d{2}-(?:fix|ux|feat|ui|a11y)-[a-z0-9-]+$')
 
+INDEX_ROW = re.compile(r'^\|[ \t]*([^|\n]*?)\s*\|[ \t]*\[`([a-z0-9-]+)`\]', re.M)
+
 
 def readme_field(text, pattern, default):
     m = re.search(pattern, text, re.M)
@@ -18,7 +20,7 @@ def readme_field(text, pattern, default):
 
 def sync_product(product, files):
     readme = (product / 'README.md').read_text() if (product / 'README.md').exists() else ''
-    listed = re.findall(r'^\|[^|\n]*\|\s*\[`([a-z0-9-]+)`\]', readme, re.M)
+    listed = [folder for _, folder in INDEX_ROW.findall(readme)]
     on_disk = sorted(p.name for p in product.iterdir() if p.is_dir() and FOLDER.match(p.name) and (p / 'README.md').exists())
     folders = [f for f in listed if f in on_disk] + [f for f in on_disk if f not in listed]
     redlines = []
@@ -66,6 +68,21 @@ def generate():
     return products, files
 
 
+def numbering_errors(product, redlines):
+    readme = product / 'README.md'
+    numbered_rows = INDEX_ROW.findall(readme.read_text() if readme.exists() else '')
+    by_folder = {r['folder']: r['n'] for r in redlines}
+    errors = []
+    for row_number, folder in numbered_rows:
+        if folder in by_folder and row_number != str(by_folder[folder]):
+            errors.append(f'{product.name}/README.md: {folder} needs number {by_folder[folder]}, got {row_number!r}')
+    for redline in redlines:
+        folder, n = redline['folder'], redline['n']
+        if not folder.startswith(f'{n:02d}-'):
+            errors.append(f'{product.name}/{folder}: folder number must match posting position {n:02d}')
+    return errors
+
+
 def sync():
     products, files = generate()
     for path in stale(files):
@@ -75,9 +92,15 @@ def sync():
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--check']:
-        old = stale(generate()[1])
+        products, files = generate()
+        errors = [error for data in products for error in numbering_errors(ROOT / data['product'], data['redlines'])]
+        for error in errors:
+            print(error)
+        old = stale(files)
         for p in old:
             print(f'stale: {p.relative_to(ROOT)}')
-        sys.exit(1 if old else 0)
+        if old:
+            print('Run python3 _tools/sync.py and commit the result.')
+        sys.exit(1 if old or errors else 0)
     for data in sync():
         print(f"{data['product']}: " + ', '.join(f"{r['n']}: {r['folder']}" for r in data['redlines']))

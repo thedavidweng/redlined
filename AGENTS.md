@@ -1,6 +1,6 @@
 # redlined
 
-- Run `mise run gate` before every push (`hk.pkl` enforces this on `pre-push`).
+- Use `mise run gate` for local verification.
 - Keep this single root `AGENTS.md`; never add `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, or `.clinerules`.
 - Standards baseline: `thedavidweng/home` (`docs/standards.md`).
 
@@ -24,13 +24,8 @@ Issues live as local markdown files under `.scratch/<feature>/` (gitignored). Se
 
 ### Triage labels
 
-The five default roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded on each issue's `Status:` line. See `docs/agents/triage-labels.md`.
+See [the `Status:` label mapping](docs/agents/triage-labels.md).
 
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
-
-## Checks
-
-Run before pushing (CI runs the same): `python3 _tools/sync.py --check` (generated files are current), `uvx ruff@0.17.3 check _tools`,
-`npx -y oxlint@1.90.0`, `node deliverect/mock/model.test.mjs`. Ruff is lint-only; do not run `ruff format`.

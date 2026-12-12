@@ -22,6 +22,7 @@ npx -y oxlint@1.90.0
 run = """
 node deliverect/mock/model.test.mjs
 node _tools/performance.test.mjs
+python3 _tools/test_sync.py
 """
 
 [tasks.lint-workflows]
