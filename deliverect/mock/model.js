@@ -20,7 +20,11 @@
 
   // Channel and type assignments are demo fixtures inferred from visible logos, not backend data.
   function filterOrders(items, filters) {
-    return items.filter(order => ['channel', 'brand', 'type'].every(key => filters[key].length === 0 || filters[key].includes(order[key])) && filters.location.includes(order.location));
+    if (!filters.location.length) return [];
+    const locations = new Set(filters.location);
+    const sets = {};
+    for (const key of ['channel', 'brand', 'type']) if (filters[key].length) sets[key] = new Set(filters[key]);
+    return items.filter(order => ['channel', 'brand', 'type'].every(key => !sets[key] || sets[key].has(order[key])) && locations.has(order.location));
   }
 
   // Fictionalized management-tab observation; no production actions were performed.
@@ -158,7 +162,13 @@
 
   function searchOrders(items, query) {
     const term = query.trim().toLowerCase();
-    return items.filter(order => [`#${order.id}`, order.courier, order.channel, order.customer].some(value => value.toLowerCase().includes(term)));
+    if (!term) return items.slice();
+    const bare = term.startsWith('#') ? term.slice(1) : term;
+    return items.filter(order =>
+      order.id.toLowerCase().includes(bare) ||
+      order.courier.toLowerCase().includes(term) ||
+      order.channel.toLowerCase().includes(term) ||
+      order.customer.toLowerCase().includes(term));
   }
 
   function setOrderStatus(items, id, status) {

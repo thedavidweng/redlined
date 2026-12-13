@@ -27,3 +27,22 @@ const pickedUp = setOrderStatus(ready, '991D0363', 'pickedup');
 assert.equal(pickedUp.filter(order => ['ready', 'preparing'].includes(order.status)).length, 11);
 assert.equal(setOrderStatus(orders, '9EF895ED', 'pickedup').find(order => order.id === '9EF895ED').status, 'pickedup');
 console.log('Management search, location filtering, and status changes passed.');
+
+// Edge cases for the optimized implementations.
+const allLocations = { ...all };
+assert.equal(filterOrders(orders, { ...all, location: [] }).length, 0, 'empty location short-circuits');
+assert.equal(filterOrders([], all).length, 0, 'empty input');
+assert.deepEqual(filterOrders(orders, allLocations).length, filterOrders(orders, all).length, 'same reference result');
+assert.equal(filterOrders(orders, { ...all, channel: [], brand: [], type: [], location: ['Nowhere'] }).length, 0, 'unknown location');
+assert.equal(filterOrders(orders, { ...all, type: ['Eat-in'] }).length, 0, 'type with no matches');
+// searchOrders edge cases
+assert.equal(searchOrders(orders, '').length, orders.length, 'empty query returns copy of all');
+assert.notEqual(searchOrders(orders, ''), orders, 'blank search returns a copy, not the same array');
+assert.equal(searchOrders(orders, '   \t  ').length, orders.length, 'whitespace-only query returns all');
+assert.deepEqual(searchOrders(orders, '695b3414').map(o => o.id), ['695B3414'], 'case-insensitive id search');
+assert.deepEqual(searchOrders(orders, '#695B3414').map(o => o.id), ['695B3414'], 'hash-prefixed id search');
+assert.equal(searchOrders(orders, 'emma r.').length, 1, 'customer search');
+assert.equal(searchOrders(orders, 'fantuan').length, 1, 'channel search');
+assert.equal(searchOrders(orders, 'rami').length, 2, 'courier search');
+assert.equal(searchOrders([], 'x').length, 0, 'empty items');
+console.log('Edge case checks passed.');
