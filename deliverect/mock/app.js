@@ -2,6 +2,8 @@
 (async () => {
   const { orders, managedOrders, locations, channels, filterOrders, searchOrders, setOrderStatus } = DeliverectModel;
   const { renderManageOrders } = DeliverectManage;
+  const { renderPickupOrders } = globalThis.DeliverectPickup;
+  const { mountFilters, mountSettings, closeDropdowns } = globalThis.DeliverectControls;
 
   // REDLINE SEAM (inert without ?redline=): ?redline=<folder>&side=before|after (default after) renders the Manage tab
   // with the shared scenario orders; side=after also applies <folder>/patch.js + patch.css. See README.md.
@@ -49,137 +51,11 @@
       }
       return;
     }
-    const visible = filterOrders(pickupItems, filters);
-    for (const [status, title] of [['ready', 'Ready for pickup'], ['preparing', 'Preparing'], ['queue', 'In the queue']]) {
-      if (status === 'preparing' && !settings.preparing || status === 'queue' && !settings.queue) continue;
-      const section = document.createElement('section');
-      section.className = 'section';
-      const heading = document.createElement('h2');
-      heading.textContent = title;
-      const cards = document.createElement('div');
-      cards.className = 'cards';
-      for (const order of visible.filter(order => order.status === status)) {
-        const card = document.createElement('article');
-        card.className = 'card';
-        card.dataset.orderId = order.id;
-        card.setAttribute('aria-label', `Order ${order.id}, ${order.brand}, ${title}`);
-        for (const [asset, text, className] of [
-          [channels[order.channel], `#${order.id}`, 'order-id'],
-          ['store.svg', order.brand, 'detail'],
-          ['courier.svg', order.courier, 'detail'],
-          ['customer.svg', order.customer, 'detail'],
-        ]) {
-          const row = document.createElement('div');
-          row.className = `card-row ${className === 'detail' ? 'detail' : ''}`;
-          const icon = document.createElement('img');
-          icon.src = `assets/${asset}`;
-          icon.alt = className === 'order-id' ? `${order.channel} logo` : '';
-          const label = document.createElement('span');
-          label.className = className;
-          label.textContent = text;
-          row.append(icon, label);
-          card.append(row);
-        }
-        if (order.status === 'ready') {
-          const corner = document.createElement('div');
-          corner.className = 'ribbon-corner';
-          const ribbon = document.createElement('span');
-          ribbon.className = 'ribbon-text';
-          ribbon.textContent = 'Ready';
-          card.append(corner, ribbon);
-        } else if (settings.timer) {
-          const timer = document.createElement('span');
-          timer.className = 'timer';
-          timer.textContent = `in ${order.time}`;
-          card.append(timer);
-        }
-        cards.append(card);
-      }
-      if (!cards.children.length) {
-        const empty = document.createElement('p');
-        empty.className = 'empty';
-        empty.textContent = 'No orders';
-        cards.append(empty);
-      }
-      section.append(heading, cards);
-      board.append(section);
-    }
+    renderPickupOrders(board, filterOrders(pickupItems, filters), settings);
     document.querySelector('#tracker').hidden = !settings.tracker;
   }
 
-  function closeDropdowns() {
-    for (const dropdown of document.querySelectorAll('.dropdown')) dropdown.hidden = true;
-    for (const trigger of document.querySelectorAll('.filter-trigger')) trigger.setAttribute('aria-expanded', 'false');
-  }
-
-  for (const { key, placeholder, options } of definitions) {
-    const filter = document.createElement('div');
-    filter.className = 'filter';
-    filter.innerHTML = `<button class="filter-trigger" aria-label="${placeholder}" aria-expanded="false" aria-controls="filter-${key}"><span></span><i class="chevron" aria-hidden="true"></i></button><div class="dropdown" id="filter-${key}" hidden><input type="search" aria-label="Search ${key}" placeholder="Search…"><div class="options"></div></div>`;
-    const trigger = filter.querySelector('.filter-trigger');
-    const dropdown = filter.querySelector('.dropdown');
-    const search = filter.querySelector('input');
-    const optionsElement = filter.querySelector('.options');
-    function updateLabel() {
-      trigger.querySelector('span').textContent = filters[key].length ? `${filters[key].length} selected` : placeholder;
-      trigger.classList.toggle('has-selection', filters[key].length > 0);
-    }
-    function renderOptions() {
-      optionsElement.replaceChildren();
-      for (const option of options.filter(option => option.toLowerCase().includes(search.value.toLowerCase()))) {
-        const label = document.createElement('label');
-        label.className = 'option';
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = filters[key].includes(option);
-        checkbox.addEventListener('change', () => {
-          filters[key] = checkbox.checked ? [...filters[key], option] : filters[key].filter(value => value !== option);
-          updateLabel();
-          renderBoard();
-        });
-        label.append(checkbox, document.createTextNode(option));
-        optionsElement.append(label);
-      }
-      if (!optionsElement.children.length) {
-        const empty = document.createElement('div');
-        empty.className = 'no-options';
-        empty.textContent = 'No options';
-        optionsElement.append(empty);
-      }
-    }
-    trigger.addEventListener('click', () => {
-      const wasOpen = !dropdown.hidden;
-      closeDropdowns();
-      dropdown.hidden = wasOpen;
-      trigger.setAttribute('aria-expanded', String(!wasOpen));
-      if (!wasOpen) search.focus();
-    });
-    // A separate button keeps keyboard access to clearing a selection.
-    if (key === 'location') {
-      const clear = document.createElement('button');
-      clear.className = 'clear-location';
-      clear.textContent = '×';
-      clear.setAttribute('aria-label', 'Clear locations');
-      clear.addEventListener('click', () => {
-        filters.location = [];
-        renderOptions();
-        updateLabel();
-        renderBoard();
-      });
-      filter.append(clear);
-    }
-    search.addEventListener('input', renderOptions);
-    updateLabel();
-    renderOptions();
-    document.querySelector('#filters').append(filter);
-  }
-
-  document.addEventListener('click', event => {
-    if (!event.target.closest('.filter')) closeDropdowns();
-  });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') closeDropdowns();
-  });
+  mountFilters(definitions, filters, renderBoard);
 
   const settingDefinitions = [
     ['queue', "Show 'In the queue' section", 'When activated, third section will be shown and received/accepted orders will be under that section'],
@@ -188,46 +64,8 @@
     ['timer', 'Show timer'],
     ['tracker', 'Show the order tracker link in the footer'],
   ];
-  for (const [key, title, description] of settingDefinitions) {
-    const group = document.createElement('div');
-    group.className = 'setting-group';
-    const row = document.createElement('div');
-    row.className = 'setting-row';
-    const label = document.createElement('span');
-    label.textContent = title;
-    const toggle = document.createElement('button');
-    toggle.className = 'switch';
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-label', title);
-    toggle.setAttribute('aria-checked', String(Boolean(settings[key])));
-    if (key === 'checkin') {
-      toggle.disabled = true;
-      toggle.title = 'Customer check-in requires a backend and is outside this screen mock';
-    } else {
-      toggle.addEventListener('click', () => {
-        settings[key] = !settings[key];
-        toggle.setAttribute('aria-checked', String(settings[key]));
-        renderBoard();
-      });
-    }
-    row.append(label, toggle);
-    group.append(row);
-    if (description) {
-      const text = document.createElement('p');
-      text.className = 'setting-description';
-      text.textContent = description;
-      group.append(text);
-    }
-    document.querySelector('#settings-body').append(group);
-  }
-  document.querySelector('#settings').addEventListener('click', () => dialog.showModal());
-  document.querySelector('#close-settings').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', event => {
-    if (event.target === dialog) {
-      const rect = dialog.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
-    }
-  });
+  mountSettings(settingDefinitions, settings, dialog, renderBoard);
+
   let fontSize = 16;
   document.querySelector('#zoom').addEventListener('click', () => {
     fontSize = fontSize === 24 ? 16 : fontSize + 4;
