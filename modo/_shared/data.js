@@ -72,32 +72,51 @@ globalThis.ModoData = (() => {
   // Availability (invented; the reference only shows the near car free from now). Busy windows are [start, end) in quarter hours from the START OF THE CURRENT HOUR, so
   // every recording looks the same apart from the clock labels. Pin 0 is free from now until +68.5 h (Latest Availability: 8:30 AM three days on, as in the booked reference, whose strip is free for the whole visible afternoon), busy after.
   const Q = 9e5, FAR = 4000;
-  const busy = n => {
+  // Static quarter offsets per pin, computed once (they never change with `now`).
+  const busyCache = [];
+  const busy = n => busyCache[n] ??= (() => {
     if (n === 0) return [[274, FAR]];
     const a = (n * 11) % 24 - 8, b = a + 8 + (n * 5) % 16 + 12 + (n * 7) % 60, c = b + 8 + (n * 3) % 20 + 40 + (n * 17) % 100;
     return [[a, a + 8 + (n * 5) % 16], [b, c], [c + 56 + (n * 3) % 12, FAR]];
-  };
+  })();
   const floorHour = (now = clock()) => new Date(now).setMinutes(0, 0, 0);
   const floorQuarter = (now = clock()) => Math.floor(+now / Q) * Q;  // the current quarter hour: nothing earlier can be booked (7634..7637 were taken at 14:49: 2:45 PM is the earliest)
+  // Busy intervals of pin n in ms, ordered, anchored to the hour of `now` — the numeric core shared by everything below, no Date allocation per interval.
+  const busyMs = (n, hour0) => {
+    let out = busyMs.cache.get(n);
+    if (!out || out.hour0 !== hour0) busyMs.cache.set(n, out = { hour0, ms: busy(n).map(([a, b]) => [hour0 + a * Q, hour0 + b * Q]) });
+    return out.ms;
+  };
+  busyMs.cache = new Map();
+  // window/nextFree on ms: the date math runs once per call, comparisons stay numeric.
+  const windowMs = (n, start, end, now = clock()) => {
+    const fq = floorQuarter(now), iv = busyMs(n, +floorHour(now));
+    if (start < fq || iv.some(([a, b]) => start < b && end > a)) return null;
+    let earliest = fq, latest = null;
+    for (const [a, b] of iv) { if (b <= start) earliest = Math.max(fq, b); else if (a >= end) { latest = a; break; } }
+    return [earliest, latest];
+  };
+  const nextFreeMs = (n, from, length, now = clock()) => {
+    const fq = floorQuarter(now), hour0 = +floorHour(now), iv = busyMs(n, hour0);
+    let s = Math.max(Math.ceil(+from / Q) * Q, fq), hit;
+    while ((hit = iv.find(([a, b]) => s < b && s + length > a))) s = Math.ceil(hit[1] / Q) * Q;
+    return s >= hour0 + FAR * Q / 2 ? null : s;
+  };
   // Busy intervals of pin n as [Date, Date] pairs, ordered, anchored to the hour of `now`.
-  const availability = (n, now = clock()) => busy(n).map(([a, b]) => [new Date(floorHour(now) + a * Q), new Date(floorHour(now) + b * Q)]);
+  const availability = (n, now = clock()) => busyMs(n, +floorHour(now)).map(([a, b]) => [new Date(a), new Date(b)]);
   // The free window containing [start, end]: { earliest, latest } (Dates; earliest is never before the current quarter, latest is the next busy start), or null if it starts in the past or overlaps a busy interval.
   const window = (n, start, end, now = clock()) => {
-    const iv = availability(n, now);
-    if (start < floorQuarter(now) || iv.some(([a, b]) => start < b && end > a)) return null;
-    const before = iv.filter(([, b]) => b <= start).pop(), next = iv.find(([a]) => a >= end);
-    return { earliest: new Date(Math.max(floorQuarter(now), before ? +before[1] : 0)), latest: next ? next[0] : null };
+    const w = windowMs(n, +start, +end, now);
+    return w && { earliest: new Date(w[0]), latest: w[1] == null ? null : new Date(w[1]) };
   };
   // The first free stretch of `length` ms starting at or after `from` (never before the current quarter): { start, end } Dates on the quarter grid, or null if the car is never free that long.
   const nextFree = (n, from, length, now = clock()) => {
-    const iv = availability(n, now);
-    let s = Math.max(Math.ceil(+from / Q) * Q, floorQuarter(now)), hit;
-    while ((hit = iv.find(([a, b]) => s < b && s + length > a))) s = Math.ceil(+hit[1] / Q) * Q;
-    return s >= floorHour(now) + FAR * Q / 2 ? null : { start: new Date(s), end: new Date(s + length) };
+    const s = nextFreeMs(n, from, length, now);
+    return s == null ? null : { start: new Date(s), end: new Date(s + length) };
   };
 
   return {
-    device, camera, now: clock, frame, near, at, availability, window, nextFree, cars, match,
+    device, camera, now: clock, frame, near, at, availability, window, nextFree, cars, match, busy, busyMs,
     pins: { type: 'FeatureCollection', features: pins },
     clusters: { type: 'FeatureCollection', features: clusterFeatures },
     user: { coordinates: at([195, 404]) },

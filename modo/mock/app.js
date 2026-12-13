@@ -53,31 +53,18 @@
   $$('[data-parking]').forEach(e => e.textContent = ModoData.parking);
   $$('[data-address]').forEach(e => e.textContent = ModoData.address);
 
-  // Availability strip: 24 hourly groups of four quarter-hour dots from the start of the current hour (ModoData.availability). Dot looks: available (light blue),
-  // yours (navy, the chosen start..end) and unavailable (crossed grey). Redrawn by render() and fill(). Inline SVG (CSS masks are blocked from file://).
+  // Availability strip: 24 hourly groups of four quarter-hour dots from the start of the current hour. Dot looks: available (light blue),
+  // yours (navy, the chosen start..end) and unavailable (crossed grey). Redrawn by render() and fill(). The renderer lives in strip.js (ModoStrip).
   const NOW = ModoData.now(), HOUR0 = new Date(NOW).setMinutes(0, 0, 0), Q = 9e5;
-  const DOT = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.2 7.8 7.8 2.2" stroke="currentColor" stroke-width="1.6"/></svg>';
-  const ring = c => `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="${c}"/><circle cx="5" cy="5" r="4.4" fill="#fff"/><circle cx="5" cy="5" r="3.4" fill="${c}"/></svg>`;
-  const FREE = ring('#8fbdd7'), MINE = ring('#476470');
   let selected = null;
   // The chosen range: an open return is marked for 12 h from the start (assumption: nothing in the reference shows it).
   const range = () => times.start && (openReturn ? [times.start, new Date(+times.start + 432e5)] : times.end && [times.start, times.end]);
-  // Dark crossed: busy inside the chosen range (IMG_7638: #434343, against the grey #a1a1a1). Past quarters (before the current one) are crossed grey only when the chosen range is free (IMG_7637);
-  // with no time, or a busy range, they read free (IMG_7634, 7638, 7639).
-  const DARK = DOT.replace('<svg ', '<svg style="color:#434343" ');
   const FLOOR = Math.floor(+NOW / Q) * Q;
   function drawStrip(free) {
-    const busy = ModoData.availability(selected ?? ModoData.near, NOW), mine = range();
-    const hours = Array.from({ length: 24 }, (_, i) => {
-      const dots = Array.from({ length: 4 }, (_, k) => {
-        const t = HOUR0 + (i * 4 + k) * Q;
-        const inRange = mine && t >= mine[0] && t < mine[1];
-        return busy.some(([a, b]) => t < b && t + Q > a) ? inRange ? DARK : DOT : free && t < FLOOR ? DOT : inRange ? MINE : FREE;
-      }).join('');
-      const h = (new Date(HOUR0).getHours() + i) % 24;
-      return `<div class="hour"><div class="dots">${dots}</div><time>${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}</time></div>`;
-    }).join('');
-    $$('[data-strip]').forEach(e => e.innerHTML = hours);
+    const mine = range();
+    globalThis.ModoStrip.drawStrip($$('[data-strip]'), {
+      busyMs: ModoData.busyMs(selected ?? ModoData.near, HOUR0), mine: mine && [+mine[0], +mine[1]], free, hour0: HOUR0, floor: FLOOR,
+    });
   }
 
   const sheetEl = $('.sheet'), float = $('.float');
@@ -94,13 +81,7 @@
   // Filters: the Filter pill opens a modal sheet over the whole screen. Dragging the grabber or header down, the backdrop and APPLY close it.
   // APPLY only closes (the pins are not filtered); chips and checkboxes just toggle.
   const backdrop = $('.backdrop'), fsheetEl = $('.fsheet'), fscroll = $('.fscroll');
-  const fsheet = IosSheet.create(fsheetEl, {
-    detents: { open: () => 0, hidden: () => fsheetEl.offsetHeight },
-    snaps: ['open', 'hidden'],
-    shown: 'open',
-    // The backdrop dims in step with the sheet's position and is out of the way once it is gone.
-    onMove(y, { hidden }) { backdrop.style.opacity = .5 * Math.max(0, 1 - y / hidden); backdrop.style.visibility = y >= hidden ? '' : 'visible'; },
-  });
+  const fsheet = globalThis.ModoPicker.createModalSheet(fsheetEl, backdrop);
   // The content scrolls on its own; only the grabber and, while scrolled to the top, the header drag the sheet.
   fscroll.addEventListener('pointerdown', e => { if (!(e.target.closest('.fhead') && fscroll.scrollTop <= 0)) e.stopPropagation(); });
   $('.filter').addEventListener('click', () => { fscroll.scrollTop = 0; fsheet.show(); });
@@ -114,12 +95,7 @@
   const times = { start: null, end: null }, PLACEHOLDER = ['Start Time', 'End Time'];
   let markers, openReturn = false, later = null;  // later: the next free stretch the busy box offers
   const avail = $('.avail'), availFree = $('.avail .free'), availBusy = $('.avail .busy');
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const clock = d => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-  const fmt = d => `${d.getDate()} ${MON[d.getMonth()]} at ${clock(d)}`;  // the header's own format (IMG_7638: "12 Oct at 3:00 PM")
-  const pageDate = d => `${DAY[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}, ${clock(d)}`;  // the page's own format, not the header's
-  const atDate = d => `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} at ${clock(d)}`;
-  const hm = ms => `${Math.floor(ms / 36e5)}h ${Math.round(ms % 36e5 / 6e4)}m`;
+  const { fmt, pageDate, atDate, hm } = globalThis.ModoStrip;
   let greyKey = '', grey = new Set();
   function render() {
     segs.forEach((b, i) => { b.classList.toggle('on', !!i === openReturn); b.setAttribute('aria-pressed', !!i === openReturn); });
@@ -159,72 +135,16 @@
   segs.forEach((b, i) => b.addEventListener('click', () => { openReturn = !!i; render(); }));
   $('.clear').addEventListener('click', () => { times.start = times.end = null; render(); });
 
-  // Time picker: an in-app sheet (same IosSheet as Filters) holding an inline wheel datetime picker. Each column is a scroll-snap list; the cylinder look is a per-row rotateX and fade set from the scroll position.
-  const ROW = 32, COPIES = 40, PAST = 30, FUTURE = 60, pbd = $('.pbd'), psheetEl = $('.psheet'), cols = [...$$('.pcol')];
-  const today = ModoData.now(); today.setHours(0, 0, 0, 0);
-  const dayLabel = i => { if (i === PAST) return 'Today'; const d = new Date(today); d.setDate(d.getDate() + i - PAST); return `${DAY[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}`; };
-  // n values; loop columns repeat them COPIES times and keep the view near the middle copy, like UIDatePicker.
-  const wheels = [
-    { n: PAST + FUTURE + 1, text: dayLabel }, { n: 12, text: i => i + 1, loop: true },
-    { n: 4, text: i => String(i * 15).padStart(2, '0'), loop: true }, { n: 2, text: i => i ? 'PM' : 'AM' },
-  ];
-  wheels.forEach((w, k) => {
-    const col = cols[k], total = w.loop ? w.n * COPIES : w.n;
-    col.innerHTML = Array.from({ length: total }, (_, i) => `<div class="pi">${w.text(i % w.n)}</div>`).join('');
-    col.items = col.children; col.raf = 0;
-    const paint = () => {
-      col.raf = 0;
-      const t = col.scrollTop / ROW, c = Math.round(t);
-      if (w.loop && (c < w.n * 3 || c > total - w.n * 3)) { col.scrollTop += Math.round((total / 2 - c) / w.n) * w.n * ROW; return paint(); }
-      for (let i = Math.max(0, c - 5); i <= Math.min(total - 1, c + 5); i++) {
-        const d = i - t, a = Math.abs(d), s = col.items[i].style;
-        s.transform = `rotateX(${Math.max(-75, Math.min(75, -d * 24))}deg)`;
-        s.opacity = a > 4 ? 0 : a < 1 ? 1 - .5 * a : Math.max(0, .5 - .1 * (a - 1));
-      }
-    };
-    col.paint = paint;
-    col.addEventListener('scroll', () => { col.raf ||= requestAnimationFrame(paint); });
-    // A tap on another row brings it to the centre.
-    col.addEventListener('click', e => {
-      const i = Math.floor((e.clientY - col.getBoundingClientRect().top + col.scrollTop - 92) / ROW);
-      if (i >= 0 && i < total) col.scrollTo({ top: i * ROW, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    });
-  });
-  // The wheels scroll on their own; only the rest of the sheet drags it.
-  $('.wheels').addEventListener('pointerdown', e => e.stopPropagation());
-
-  const psheet = IosSheet.create(psheetEl, {
-    detents: { open: () => 0, hidden: () => psheetEl.offsetHeight },
-    snaps: ['open', 'hidden'],
-    shown: 'open',
-    onMove(y, { hidden }) { pbd.style.opacity = .5 * Math.max(0, 1 - y / hidden); pbd.style.visibility = y >= hidden ? '' : 'visible'; },
-  });
-  pbd.addEventListener('click', () => psheet.hide());
-  $('.pclose').addEventListener('click', () => psheet.hide());
-
-  let editing = 'start';
+  // Time picker: an in-app sheet (same IosSheet as Filters) holding an inline wheel datetime picker. The wheels, sheet and save wiring live in picker.js (ModoPicker).
   const roundUp = d => new Date(Math.ceil(d / 9e5) * 9e5);
-  function setWheels(v) {
-    const h = v.getHours(), day = Math.min(PAST + FUTURE, Math.max(0, PAST + Math.round((new Date(v).setHours(0, 0, 0, 0) - today) / 864e5)));
-    const at = [day, 12 * COPIES / 2 + (h % 12 || 12) - 1, 4 * COPIES / 2 + Math.round(v.getMinutes() / 15) % 4, h >= 12 ? 1 : 0];
-    cols.forEach((c, k) => { c.scrollTop = at[k] * ROW; c.paint(); });
-  }
-  function openPicker(which, animate = true) {
-    editing = which;
-    $('.psub').hidden = !openReturn;
-    setWheels(times[which] ?? (which === 'start' ? roundUp(ModoData.now()) : times.start ? new Date(+times.start + 36e5) : roundUp(+ModoData.now() + 36e5)));
-    if (animate) psheet.show(); else psheet.snap('open', false);
-    cols.forEach(c => c.paint());  // the sheet was hidden when the wheels were set; paint again once it has a size
-  }
-  $('[data-change]').addEventListener('click', () => openPicker('start'));  // assumption: the real Change Time was never tapped; it opens the start time sheet
-  $('.psave').addEventListener('click', () => {
-    const [day, hr, mi, ap] = cols.map(c => Math.round(c.scrollTop / ROW));
-    const d = new Date(today); d.setDate(d.getDate() + day - PAST); d.setHours((hr % 12 + 1) % 12 + ap * 12, mi % 4 * 15);
-    times[editing] = d;
-    // An end at or before the start moves to an hour after it.
-    if (times.start && times.end && times.end <= times.start) times.end = new Date(+times.start + 36e5);
-    render(); psheet.hide();
+  const picker = globalThis.ModoPicker.createTimePicker({
+    root: app, sheetEl: $('.psheet'), backdropEl: $('.pbd'),
+    now: () => ModoData.now(), times, openReturn: () => openReturn,
+    initial: which => which === 'start' ? roundUp(ModoData.now()) : times.start ? new Date(+times.start + 36e5) : roundUp(+ModoData.now() + 36e5),
+    onSave: render,
   });
+  const { openPicker } = picker;
+  $('[data-change]').addEventListener('click', () => openPicker('start'));  // assumption: the real Change Time was never tapped; it opens the start time sheet
   whens.forEach((b, i) => b.addEventListener('click', () => openPicker(i ? 'end' : 'start')));
   render();
 
