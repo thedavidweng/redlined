@@ -26,14 +26,17 @@
 
   // ---- input -------------------------------------------------------------------------------------------------
   let capture = null;  // element that called setPointerCapture on our pointer (id 1): it keeps receiving events until the release
-  const { setPointerCapture, releasePointerCapture } = Element.prototype;
-  Element.prototype.setPointerCapture = function (id) { try { setPointerCapture.call(this, id); } catch {} if (id === 1) capture = this; };  // synthetic ids are no active pointers: the real call throws
-  Element.prototype.releasePointerCapture = function (id) { try { releasePointerCapture.call(this, id); } catch {} if (capture === this) capture = null; };
+  function installPointerCapture() {
+    const { setPointerCapture, releasePointerCapture } = Element.prototype;
+    Element.prototype.setPointerCapture = function (id) { try { setPointerCapture.call(this, id); } catch {} if (id === 1) capture = this; };  // synthetic ids are no active pointers: the real call throws
+    Element.prototype.releasePointerCapture = function (id) { try { releasePointerCapture.call(this, id); } catch {} if (capture === this) capture = null; };
+  }
+  installPointerCapture();
 
   const chain = el => { const out = []; for (; el; el = el.parentElement) out.push(el); return out; };
   const toggle = (cls, from, to) => {
     for (const el of from) if (!to.includes(el)) el.classList.remove(cls);
-    for (const el of to) el.classList.add(cls);
+    for (const el of to) if (!from.includes(el)) el.classList.add(cls);
     return to;
   };
 
@@ -144,7 +147,7 @@
           const el = typeof selector === 'string' ? find(selector) : selector;
           if (el) {
             const { left, top, width, height } = el.getBoundingClientRect(), rect = { left, top, width, height };
-            if (!previous || Object.keys(rect).some(key => rect[key] !== previous[key])) { post('ring', { rect, tone }); previous = rect; }
+            if (!previous || left !== previous.left || top !== previous.top || width !== previous.width || height !== previous.height) { post('ring', { rect, tone }); previous = rect; }
           }
           ringFrame = requestAnimationFrame(place);
         };
@@ -195,7 +198,7 @@
     try { own = clip?.ready?.(side) ?? true; } catch { own = false; }
     return images && idle && maps && Boolean(own);
   }
-  async function whenReady() {
+  async function waitForReady() {
     clip = await clipLoaded;
     if (document.readyState !== 'complete') await new Promise(resolve => addEventListener('load', resolve, { once: true }));
     await document.fonts.ready;
@@ -206,7 +209,7 @@
 
   // ---- freeze ------------------------------------------------------------------------------------------------
   // Each map is replaced by a picture of its last frame and its WebGL context released, so a frozen mock costs nothing.
-  async function freeze() {
+  async function freezeMaps() {
     await Promise.all((globalThis.IosMapPerf?.maps ?? []).map(async map => {
       const canvas = map.getCanvas();
       const url = await new Promise(resolve => {  // the drawing buffer is only readable inside the frame that drew it
@@ -227,7 +230,7 @@
   // ---- run ---------------------------------------------------------------------------------------------------
   addEventListener('message', async ({ source, data }) => {
     if (source !== parent || !data?.redlined) return;
-    if (data.redlined === 'freeze') { await freeze(); post('frozen'); }
+    if (data.redlined === 'freeze') { await freezeMaps(); post('frozen'); }
     if (data.redlined !== 'run') return;
     twinStyles();
     const d = director(data.from ?? [innerWidth / 2, innerHeight + 100], data.exit);
@@ -241,9 +244,9 @@
     post('done');
   });
 
-  whenReady().then(async () => {
+  waitForReady().then(async () => {
     if (mode === 'live') return post('ready');
-    await freeze();
+    await freezeMaps();
     post('frozen');
   });
 })();

@@ -15,7 +15,7 @@ globalThis.IosMapStyle = (() => {
       const { data } = map.getImage(id) ?? {};
       if (!data) continue;
       const px = new Uint8ClampedArray(data.data);
-      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = px[i] * .3 + px[i + 1] * .59 + px[i + 2] * .11;
+      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
       try { map.updateImage(id, { width: data.width, height: data.height, data: px }); } catch {}
     }
   }
