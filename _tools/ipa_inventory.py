@@ -162,17 +162,18 @@ def fonts_info(files, raw, TTFont):
 def read_lottie(f):
     try:
         if zipfile.is_zipfile(f):
+            found = []
             with zipfile.ZipFile(f) as z:
                 for n in z.namelist():
                     if n.endswith('.json') and 'manifest' not in n:
                         d = json.loads(z.read(n))
                         if isinstance(d, dict) and 'v' in d and 'layers' in d:
-                            return d, f'{n} inside zip'
-            return None, None
+                            found.append((d, f'{n} inside zip'))
+            return found
         data = json.loads(f.read_bytes())
     except Exception:
-        return None, None
-    return (data, '') if isinstance(data, dict) and 'v' in data and 'layers' in data else (None, None)
+        return []
+    return [(data, '')] if isinstance(data, dict) and 'v' in data and 'layers' in data else []
 
 
 def scan_bundle(raw, app):
@@ -195,8 +196,7 @@ def scan_bundle(raw, app):
             if suffix in FONTS:
                 scan['fonts'].append(pathlib.Path(path))
             if suffix in ('.json', '.lottie') and os.path.getsize(path) < 20_000_000:
-                data, note = read_lottie(pathlib.Path(path))
-                if data is not None:
+                for data, note in read_lottie(pathlib.Path(path)):
                     scan['lotties'].append((pathlib.Path(path), data, note))
             if 'flutter_assets' in rel.split(os.sep):
                 scan['flutter'].append(rel)

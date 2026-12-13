@@ -1,4 +1,5 @@
 import json
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -28,12 +29,17 @@ class ScanBundleTests(unittest.TestCase):
                 path = app / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
+            with zipfile.ZipFile(app / 'bundle.lottie', 'w') as bundle:
+                bundle.writestr('animations/one.json', json.dumps({'v': '5', 'layers': []}))
+                bundle.writestr('animations/two.json', json.dumps({'v': '5', 'layers': []}))
+                bundle.writestr('manifest.json', '{}')
 
             scan = ipa_inventory.scan_bundle(raw, app)
 
             self.assertEqual([f.name for f in scan['loose']], ['logo.png'])
             self.assertEqual([f.name for f in scan['fonts']], ['font.ttf'])
-            self.assertEqual([(f.name, note) for f, _, note in scan['lotties']], [('animation.json', '')])
+            self.assertEqual([(f.name, note) for f, _, note in scan['lotties']], [
+                ('animation.json', ''), ('bundle.lottie', 'animations/one.json inside zip'), ('bundle.lottie', 'animations/two.json inside zip')])
             self.assertEqual(scan['flutter'], ['Payload/Example.app/flutter_assets/images/a.dat'])
             self.assertEqual(scan['rn'], ['Payload/Example.app/main.jsbundle'])
             self.assertEqual(scan['nibs'], 2)
