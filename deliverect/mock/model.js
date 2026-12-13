@@ -163,9 +163,11 @@
   function searchOrders(items, query) {
     const term = query.trim().toLowerCase();
     if (!term) return items.slice();
-    const bare = term.startsWith('#') ? term.slice(1) : term;
+    // `#${id}` holds a single '#' at position 0, so a '#' term can only match as an id prefix.
+    const hash = term.startsWith('#');
+    const needle = hash ? term.slice(1) : term;
     return items.filter(order =>
-      order.id.toLowerCase().includes(bare) ||
+      (hash ? order.id.toLowerCase().startsWith(needle) : order.id.toLowerCase().includes(needle)) ||
       order.courier.toLowerCase().includes(term) ||
       order.channel.toLowerCase().includes(term) ||
       order.customer.toLowerCase().includes(term));

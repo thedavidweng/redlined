@@ -46,3 +46,7 @@ assert.equal(searchOrders(orders, 'fantuan').length, 1, 'channel search');
 assert.equal(searchOrders(orders, 'rami').length, 2, 'courier search');
 assert.equal(searchOrders([], 'x').length, 0, 'empty items');
 console.log('Edge case checks passed.');
+assert.deepEqual(searchOrders(orders, '#9EF').map(o => o.id), ['9EF895ED'], 'hash term matches id prefix');
+assert.equal(searchOrders(orders, '#F895').length, 0, 'hash term does not match mid-id');
+assert.deepEqual(searchOrders(orders, 'f895').map(o => o.id), ['9EF895ED'], 'bare term matches mid-id');
+assert.equal(searchOrders(orders, '#').length, orders.length, 'lone hash matches all ids');
