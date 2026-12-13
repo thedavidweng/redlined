@@ -31,6 +31,13 @@ class NumberingTests(unittest.TestCase):
         errors = self.check('| 1 | [`01-fix-removed`](01-fix-removed/) |\n', [])
         self.assertEqual(errors, [])
 
+    def test_rows_can_be_supplied_without_rereading_readme(self):
+        with TemporaryDirectory() as directory:
+            product = Path(directory) / 'product'
+            product.mkdir()
+            errors = numbering_errors(product, [{'folder': '01-fix-test', 'n': 1}], rows=[('1', '01-fix-test')])
+            self.assertEqual(errors, [])
+
 
 if __name__ == '__main__':
     unittest.main()

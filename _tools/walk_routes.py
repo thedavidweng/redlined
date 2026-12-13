@@ -20,14 +20,16 @@ LABELS = {'foot': 'Walking routes from routing.openstreetmap.de (OSRM foot profi
 def closest(line, p):
     """(squared distance, segment index, point) of the point on the polyline nearest to p, in local metres."""
     k = math.cos(math.radians(p[1]))
+    px, py = p[0] * k, p[1]
     best = None
     for i in range(len(line) - 1):
         (x0, y0), (x1, y1) = line[i], line[i + 1]
         dx, dy = (x1 - x0) * k, y1 - y0
-        t = 0 if dx == dy == 0 else max(0, min(1, (((p[0] - x0) * k) * dx + (p[1] - y0) * dy) / (dx * dx + dy * dy)))
-        q = [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]
-        d = ((p[0] - q[0]) * k) ** 2 + (p[1] - q[1]) ** 2
-        if best is None or d < best[0]: best = (d, i, q)
+        x0k = x0 * k
+        t = 0 if dx == dy == 0 else max(0, min(1, ((px - x0k) * dx + (py - y0) * dy) / (dx * dx + dy * dy)))
+        qx, qy = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+        d = (px - qx * k) ** 2 + (py - qy) ** 2
+        if best is None or d < best[0]: best = (d, i, [qx, qy])
     return best
 
 
