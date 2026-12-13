@@ -167,13 +167,13 @@ def read_lottie(f):
                 for n in z.namelist():
                     if n.endswith('.json') and 'manifest' not in n:
                         d = json.loads(z.read(n))
-                        if isinstance(d, dict) and 'v' in d and 'layers' in d:
+                        if isinstance(d, dict) and 'v' in d and isinstance(d.get('layers'), list):
                             found.append((d, f'{n} inside zip'))
             return found
         data = json.loads(f.read_bytes())
     except Exception:
         return []
-    return [(data, '')] if isinstance(data, dict) and 'v' in data and 'layers' in data else []
+    return [(data, '')] if isinstance(data, dict) and 'v' in data and isinstance(data.get('layers'), list) else []
 
 
 def scan_bundle(raw, app):

@@ -21,6 +21,7 @@ class ScanBundleTests(unittest.TestCase):
                 'font.ttf': b'font',
                 'animation.json': json.dumps({'v': '5.7', 'layers': [{}], 'w': 10, 'h': 20}).encode(),
                 'plain.json': b'{}',
+                'invalid.json': json.dumps({'v': '5', 'layers': None}).encode(),
                 'main.jsbundle': b'js',
                 'Screen.nib': b'nib',
                 'flutter_assets/images/a.dat': b'data',
