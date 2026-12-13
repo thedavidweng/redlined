@@ -87,4 +87,82 @@ rect = { ...rect, top: 25 }; r.step(16.67); assert.equal(messages.length, 2);
 director.ring(target, 'good'); assert.equal(messages.at(-1).tone, 'good');
 director.ring(null, null); const count = messages.length; r.step(16.67);
 assert.equal(messages.length, count); assert.equal(messages.at(-1).rect, null);
-console.log('Performance regression checks passed: spring, map scale, ring tracking.');
+// IosSheet ease accuracy: positions during an animated snap must match cubic-bezier(.32, .72, 0, 1), solved independently by bisection.
+function refEase(t) {
+  const bez = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * (1 - s) * s * s + s ** 3;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (bez(.32, 0, mid) < t) lo = mid; else hi = mid; }
+  return bez(.72, 1, (lo + hi) / 2);
+}
+{
+  const positions = [];
+  const el = { style: { set transform(value) { positions.push(Number(value.match(/, ([^p]+)px/)[1])); } },
+    classList: { add() {}, remove() {} }, addEventListener() {}, setPointerCapture() {} };
+  const c = clock({ matchMedia: () => ({ matches: false }), ResizeObserver: class { observe() {} } });
+  vm.runInContext(read('../_ios/sheet.js'), c.context);
+  const sheet = c.context.IosSheet.create(el, { detents: { expanded: () => 0, collapsed: () => 400, hidden: () => 800 }, snaps: ['expanded', 'collapsed'] });
+  sheet.snap('expanded', false);
+  positions.length = 0;
+  sheet.snap('collapsed');  // animated: 0 -> 400 over 500 ms
+  for (let ms = 50; ms <= 500; ms += 50) {
+    c.step(50);
+    assert.ok(Math.abs(positions.at(-1) - 400 * refEase(Math.min(1, ms / 500))) < .5, `ease off at ${ms} ms: ${positions.at(-1)}`);
+  }
+  assert.equal(positions.at(-1), 400);
+}
+
+// IosSheet rubber band: past the outermost snap the sheet moves at a quarter of the finger.
+{
+  const events = {}, positions = [];
+  const el = { style: { set transform(value) { positions.push(Number(value.match(/, ([^p]+)px/)[1])); } },
+    classList: { add() {}, remove() {} }, addEventListener: (name, fn) => events[name] = fn, setPointerCapture() {} };
+  const c = clock({ matchMedia: () => ({ matches: false }), ResizeObserver: class { observe() {} } });
+  vm.runInContext(read('../_ios/sheet.js'), c.context);
+  const sheet = c.context.IosSheet.create(el, { detents: { expanded: () => 0, collapsed: () => 400, hidden: () => 800 }, snaps: ['expanded', 'collapsed'] });
+  sheet.snap('collapsed', false);
+  events.pointerdown({ button: 0, pointerId: 1, clientX: 0, clientY: 400 });
+  events.pointermove({ pointerId: 1, clientX: 0, clientY: -100 });  // raw = -100: 100 pt past the top snap
+  assert.equal(positions.at(-1), -25, 'band resists at .25 past the top snap');
+  events.pointermove({ pointerId: 1, clientX: 0, clientY: 500 });  // raw = 500: 100 pt past the bottom snap
+  assert.equal(positions.at(-1), 425, 'band resists at .25 past the bottom snap');
+  events.pointermove({ pointerId: 1, clientX: 0, clientY: 300 });  // raw = 300: inside the snaps, no resistance
+  assert.equal(positions.at(-1), 300);
+  events.pointerup({ pointerId: 1 });
+}
+
+// IosMapStyle.mute: every pixel becomes the fixed-point luminance of its colour.
+{
+  const ctx = vm.createContext({});
+  vm.runInContext(read('../_ios/map-style.js'), ctx);
+  const src = [200, 100, 50, 255, 10, 20, 30, 128];
+  let written = null;
+  const map = { listImages: () => ['icon'], getImage: () => ({ data: { width: 2, height: 1, data: new Uint8ClampedArray(src) } }),
+    updateImage: (id, img) => written = img };
+  ctx.IosMapStyle.mute(map);
+  for (let p = 0; p < 2; p++) {
+    const i = p * 4, grey = (src[i] * 77 + src[i + 1] * 150 + src[i + 2] * 29) >> 8;
+    assert.equal(written.data[i], grey); assert.equal(written.data[i + 1], grey); assert.equal(written.data[i + 2], grey);
+    assert.equal(written.data[i + 3], src[i + 3], 'alpha untouched');
+  }
+}
+
+// IosMapPerf: five slow frames step the pixel ratio down the ladder once the mean passes SLOW.
+{
+  const listeners2 = {}, mapEvents2 = {};
+  const c2 = clock({ devicePixelRatio: 3, IosDevice: { scale: () => 1 }, parent: { postMessage() {} }, window: {},
+    addEventListener: (name, fn) => listeners2[name] = fn });
+  vm.runInContext(read('../_ios/map-perf.js'), c2.context);
+  let ratio2 = 3;
+  const map2 = { on: (name, fn) => (mapEvents2[name] ??= []).push(fn), getPixelRatio: () => ratio2,
+    _resizeInternal: () => ratio2 = map2._overridePixelRatio, triggerRepaint() {} };
+  c2.context.IosMapPerf.attach(map2);
+  mapEvents2.movestart.forEach(fn => fn({ originalEvent: {} }));
+  assert.equal(ratio2, 2);
+  for (let i = 0; i < 3; i++) c2.step(16);  // skipped after the resize
+  for (let i = 0; i < 5; i++) c2.step(20);  // mean 20 ms > SLOW 18: want = 2*sqrt(14/20) ~= 1.67 -> 1.5 fits
+  assert.equal(ratio2, 1.5, 'running mean over WINDOW frames steps down once');
+  for (let i = 0; i < 4; i++) c2.step(20);  // not yet WINDOW frames: no further step
+  assert.equal(ratio2, 1.5, 'no step before the window fills');
+}
+
+console.log('Performance regression checks passed: spring, map scale, ring tracking, bezier, rubber band, mute, frame-mean stepping.');

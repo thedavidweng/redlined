@@ -28,14 +28,14 @@ globalThis.IosMapPerf = (() => {
       const rest = devicePixelRatio * (globalThis.IosDevice?.scale() ?? 1) * displayScale;
       return { rest, motion: [Math.min(rest, 2), ...[1.5, 1].filter(r => r < rest && r < 2)] };
     };
-    let { rest, motion: steps } = ratios(), level = 0, moving = false, sampling = false, settle, last, frames = [], skip = 0;
+    let { rest, motion: steps } = ratios(), level = 0, moving = false, sampling = false, settle, last, sum = 0, count = 0, skip = 0;
 
     function apply(ratio) {
       if (ratio === map.getPixelRatio()) return;
       // map.setPixelRatio() calls resize(), which stops a drag in progress. These two internals (MapLibre 5.24.0, pinned) do the same without that.
       if (map._resizeInternal) { map._overridePixelRatio = ratio; map._resizeInternal(false); map.triggerRepaint(); }
       else if (!moving) map.setPixelRatio(ratio);
-      frames = []; skip = 3;  // the first frames after a canvas resize are not representative
+      sum = 0; count = 0; skip = 3;  // the first frames after a canvas resize are not representative
     }
     function sample(now) {
       if (!moving || steps.length === 1) { sampling = false; return; }
@@ -43,10 +43,10 @@ globalThis.IosMapPerf = (() => {
       const dt = now - last; last = now;
       if (skip) { skip--; return; }
       if (dt > 250) return;  // tab was hidden
-      frames.push(dt);
-      if (frames.length < WINDOW) return;
-      const mean = frames.reduce((a, b) => a + b) / frames.length;
-      frames = [];
+      sum += dt;
+      if (++count < WINDOW) return;
+      const mean = sum / count;
+      sum = 0; count = 0;
       if (mean <= SLOW || level === steps.length - 1) return;
       // Frame time grows with the pixel count, so jump straight to the ratio that should fit the budget.
       const want = steps[level] * Math.sqrt(BUDGET / mean);
@@ -64,7 +64,7 @@ globalThis.IosMapPerf = (() => {
     map.on('movestart', () => {
       clearTimeout(settle);
       if (moving) return;
-      moving = true; frames = []; skip = 3; last = performance.now();
+      moving = true; sum = 0; count = 0; skip = 3; last = performance.now();
       apply(steps[level]);
       startSampling();
     });

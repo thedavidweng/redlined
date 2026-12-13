@@ -13,11 +13,18 @@ globalThis.IosSheet = (() => {
   const TAP = 6;
 
   // CSS cubic-bezier(.32, .72, 0, 1) as a function of time, to match the chrome's transitions.
+  const X1 = .32, Y1 = .72, X2 = 0, Y2 = 1;
+  const bez = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * (1 - s) * s * s + s ** 3;
   const ease = t => {
-    const [x1, y1, x2, y2] = [.32, .72, 0, 1], bez = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * (1 - s) * s * s + s ** 3;
     let s = t;
-    for (let i = 0; i < 8; i++) { const dx = bez(x1, x2, s) - t, d = (bez(x1, x2, s + 1e-4) - bez(x1, x2, s - 1e-4)) / 2e-4; if (!d) break; s -= dx / d; }
-    return bez(y1, y2, Math.min(1, Math.max(0, s)));
+    for (let i = 0; i < 8; i++) {
+      const dx = bez(X1, X2, s) - t;
+      if (Math.abs(dx) < 1e-6) break;
+      const d = 3 * (1 - s) ** 2 * X1 + 6 * (1 - s) * s * (X2 - X1) + 3 * s * s * (1 - X2);
+      if (!d) break;
+      s -= dx / d;
+    }
+    return bez(Y1, Y2, Math.min(1, Math.max(0, s)));
   };
 
   function create(el, { detents, snaps, shown, spring: tune, onMove = () => {} }) {
@@ -27,7 +34,12 @@ globalThis.IosSheet = (() => {
     shown ??= snaps.at(-1);
     let at = {}, y = 0, state = 'hidden', frame = 0, drag = null, blockClick = false;
 
-    const measure = () => { for (const name in detents) at[name] = detents[name](); };
+    let minSnap = 0, maxSnap = 0;
+    const measure = () => {
+      for (const name in detents) at[name] = detents[name]();
+      minSnap = Infinity; maxSnap = -Infinity;
+      for (const name of snaps) { minSnap = Math.min(minSnap, at[name]); maxSnap = Math.max(maxSnap, at[name]); }
+    };
     const place = v => { y = v; el.style.transform = `translate3d(0, ${v}px, 0)`; onMove(v, at); };
     const target = name => at[name];
     const stop = () => { cancelAnimationFrame(frame); frame = 0; };
@@ -59,10 +71,7 @@ globalThis.IosSheet = (() => {
     }
 
     // Beyond the outermost snaps the sheet resists, like a rubber band.
-    const band = raw => {
-      const lo = Math.min(...snaps.map(target)), hi = Math.max(...snaps.map(target));
-      return raw < lo ? lo + (raw - lo) * .25 : raw > hi ? hi + (raw - hi) * .25 : raw;
-    };
+    const band = raw => raw < minSnap ? minSnap + (raw - minSnap) * .25 : raw > maxSnap ? maxSnap + (raw - maxSnap) * .25 : raw;
 
     el.addEventListener('pointerdown', e => {
       if (state === 'hidden' || e.button) return;
@@ -87,7 +96,10 @@ globalThis.IosSheet = (() => {
       if (!moved) return;
       blockClick = true; setTimeout(() => blockClick = false);
       // Velocity over the last 100 ms, in pt/s; the snap nearest to where the sheet would coast to wins.
-      const now = performance.now(), recent = samples.filter(s => now - s[0] < 100), a = recent[0] ?? samples.at(-1), b = samples.at(-1);
+      const now = performance.now();
+      let ai = samples.length - 1;
+      for (let i = samples.length - 2; i >= 0; i--) { if (now - samples[i][0] < 100) ai = i; else break; }
+      const a = samples[ai], b = samples[samples.length - 1];
       const k = globalThis.IosDevice?.scale() ?? 1, v = b[0] > a[0] ? (b[1] - a[1]) / k / (b[0] - a[0]) * 1000 : 0;
       const coast = y + v * .2;
       const next = snaps.reduce((best, name) => Math.abs(target(name) - coast) <= Math.abs(target(best) - coast) ? name : best);
