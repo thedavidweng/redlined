@@ -10,15 +10,14 @@
 # Output: ipa/raw/ (unzipped IPA), ipa/assetcatalog/<car>/ (info.json, index.csv, png/), ipa/inventory.md.
 # PNG export goes through the private CoreUI framework (assetutil can only dump metadata); vectors and
 # named gradients can't be exported that way and are listed with that reason.
-import csv, json, pathlib, plistlib, re, shutil, subprocess, sys, tempfile, zipfile
+import csv, json, os, pathlib, plistlib, re, shutil, subprocess, sys, tempfile, zipfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ipa_report
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOOSE = {'.png', '.jpg', '.jpeg', '.pdf', '.svg', '.webp', '.gif', '.heic', '.mp4', '.mov'}
 FONTS = {'.ttf', '.otf', '.ttc'}
-BRAND = re.compile(r'logo|brand|wordmark|splash|launch', re.I)
-MARKER = re.compile(r'marker|(?<![a-z])[Pp]in(?![a-z])|annotation|cluster|scooter|bike|vehicle|parking|zone|(?<![a-z])[Mm]ap(?![a-z])')
-THIRD_PARTY = re.compile(r'/(Frameworks|PlugIns)/|Stripe|Primer|braze|Mapbox|Veriff|Luciq|Persona|Intercom|Zendesk|Sentry|Firebase|Google|Messaging|CommonUI', re.I)
-SELECTED = re.compile(r'select|active|highlight|focus', re.I)
 
 SWIFT = r'''
 import Foundation
@@ -52,13 +51,6 @@ for name in c.value(forKey: "allImageNames") as! [String] {
 
 def run(*cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
-
-
-def md_table(head, rows):
-    if not rows:
-        return '_none_\n'
-    esc = lambda c: str(c).replace('|', '\\|').replace('\n', ' ')
-    return '\n'.join(['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)] + ['| ' + ' | '.join(esc(c) for c in r) + ' |' for r in rows]) + '\n'
 
 
 def find_app(raw):
@@ -167,35 +159,58 @@ def fonts_info(files, raw, TTFont):
     return rows
 
 
-def lottie_files(raw):
-    out = []
-    for f in raw.rglob('*'):
-        if f.suffix.lower() in ('.json', '.lottie') and f.is_file() and f.stat().st_size < 20_000_000:
-            data = None
-            try:
-                if zipfile.is_zipfile(f):  # dotLottie container
-                    with zipfile.ZipFile(f) as z:
-                        for n in z.namelist():
-                            if n.endswith('.json') and 'manifest' not in n:
-                                d = json.loads(z.read(n))
-                                if isinstance(d, dict) and 'v' in d and 'layers' in d:
-                                    out.append((f, d, f'{n} inside zip'))
-                    continue
-                data = json.loads(f.read_bytes())
-            except Exception:
-                continue
-            if isinstance(data, dict) and 'v' in data and 'layers' in data:
-                out.append((f, data, ''))
-    return out
+def read_lottie(f):
+    try:
+        if zipfile.is_zipfile(f):
+            with zipfile.ZipFile(f) as z:
+                for n in z.namelist():
+                    if n.endswith('.json') and 'manifest' not in n:
+                        d = json.loads(z.read(n))
+                        if isinstance(d, dict) and 'v' in d and 'layers' in d:
+                            return d, f'{n} inside zip'
+            return None, None
+        data = json.loads(f.read_bytes())
+    except Exception:
+        return None, None
+    return (data, '') if isinstance(data, dict) and 'v' in data and 'layers' in data else (None, None)
 
 
-def hexof(c, space):
-    if space in ('srgb', 'p3', 'extended srgb', 'display p3') and len(c) >= 3:
-        return '#' + ''.join(f'{max(0, min(255, round(v * 255))):02X}' for v in c[:3]), (c[3] if len(c) > 3 else 1)
-    if 'gray' in space and len(c) >= 1:
-        g = max(0, min(255, round(c[0] * 255)))
-        return f'#{g:02X}{g:02X}{g:02X}', (c[1] if len(c) > 1 else 1)
-    return None, None
+def scan_bundle(raw, app):
+    """Classify every extracted bundle file in one filesystem walk."""
+    scan = {'loose': [], 'fonts': [], 'lotties': [], 'flutter': [], 'rn': [], 'nibs': 0}
+    raw_s, app_s = str(raw), str(app)
+    raw_prefix, app_prefix = raw_s + os.sep, app_s + os.sep
+    for base, dirs, files in os.walk(raw_s):
+        for d in dirs:
+            path = base + os.sep + d
+            if path.startswith(app_prefix) and os.path.splitext(d)[1] in ('.nib', '.storyboardc'):
+                scan['nibs'] += 1
+        for name in files:
+            path = base + os.sep + name
+            ext = os.path.splitext(name)[1]
+            suffix = ext.lower()
+            rel = path[len(raw_prefix):] if path.startswith(raw_prefix) else os.path.relpath(path, raw_s)
+            if suffix in LOOSE:
+                scan['loose'].append(pathlib.Path(path))
+            if suffix in FONTS:
+                scan['fonts'].append(pathlib.Path(path))
+            if suffix in ('.json', '.lottie') and os.path.getsize(path) < 20_000_000:
+                data, note = read_lottie(pathlib.Path(path))
+                if data is not None:
+                    scan['lotties'].append((pathlib.Path(path), data, note))
+            if 'flutter_assets' in rel.split(os.sep):
+                scan['flutter'].append(rel)
+            if path.startswith(app_prefix):
+                if ext in ('.jsbundle', '.hbc', '.bundle'):
+                    scan['rn'].append(rel)
+                if ext in ('.nib', '.storyboardc'):
+                    scan['nibs'] += 1
+    scan['loose'].sort()
+    scan['fonts'].sort()
+    scan['lotties'].sort(key=lambda x: x[0])
+    scan['flutter'].sort()
+    scan['rn'].sort()
+    return scan
 
 
 def catalogs(app, raw, out, swiftbin):
@@ -272,91 +287,13 @@ def main():
     sections, cat_summary = catalogs(app, raw, out, swiftbin)
     shutil.rmtree(tmp, ignore_errors=True)
 
-    rel = lambda f: f.relative_to(raw).as_posix()
-    loose = sorted(f for f in raw.rglob('*') if f.is_file() and f.suffix.lower() in LOOSE)
-    fonts = sorted(f for f in raw.rglob('*') if f.is_file() and f.suffix.lower() in FONTS)
-    lotties = lottie_files(raw)
-    flutter = sorted(rel(f) for f in raw.rglob('flutter_assets/*') if f.is_file())
-    rn = sorted(rel(f) for f in app.rglob('*') if f.is_file() and f.suffix in ('.jsbundle', '.hbc', '.bundle') and f.is_file())
-    nibs = sum(1 for _ in app.rglob('*.nib')) + sum(1 for _ in app.rglob('*.storyboardc'))
-
-    L = [f'# IPA inventory: {product}', '', f'Source IPA: `{ipa.name}`. Extracted to `.scratch/{product}/ipa/raw/` (local only, never committed or published).', '',
-         '**Cannot be recovered from an IPA: UI structure, widget/view tree, layout, spacing, navigation or interaction logic.** '
-         'Only assets (images, fonts, colours, animations) and metadata are listed here. Layout must come from reference screenshots.', '',
-         '## Info.plist', '', md_table(['key', 'value'], plist_rows), '### Permission descriptions', '',
-         md_table(['key', 'text'], sorted(perms.items())), f'## Tech stack: {stack}', '', *[f'- {e}' for e in evidence], '',
-         f'Compiled UI files in bundle (`.nib` / `.storyboardc`): {nibs}. They are compiled and not reconstructed here.', '',
-         '## Asset catalogs', '', cat_note, md_table(['catalog (source path)', 'asset types', 'PNG exported', 'not exported'], cat_summary)]
-    for s in sections:
-        L += [f'### `{s["rel"]}`', '', f'Full list with original names, scales and exported file: `assetcatalog/{s["slug"]}/index.csv` (raw dump: `info.json`, PNGs: `png/`).', '']
-        if s['skipped']:
-            reasons = {}
-            for n, why in s['skipped']:
-                reasons.setdefault(why, []).append(n)
-            L += ['Not exported:', '']
-            for why, ns in reasons.items():
-                note = {'CUINamedMultisizeImageSet': 'multi-size set (app icon); individual sizes appear as separate Image rows',
-                        'CUINamedVectorGlyph': 'vector glyph (SF-style symbol), CoreUI gives no bitmap',
-                        'CUINamedVectorImage': 'vector (PDF/SVG-backed) asset: CoreUI only renders it at runtime'}.get(why, why)
-                L.append(f'- {len(ns)} x {note}: {", ".join(sorted(set(ns))[:12])}{" ..." if len(set(ns)) > 12 else ""}')
-            L.append('')
-        vec = [r for r in s['rows'] if r[1] == 'Vector']
-        if vec:
-            L += [f'Vector assets ({len(vec)}) are listed in index.csv with no bitmap: assetutil only reports metadata for them and CoreUI draws them at runtime.', '']
-    # colours
-    crow = []
-    for s in sections:
-        for x in s['info']:
-            if x.get('AssetType') == 'Color':
-                h, a = hexof(x.get('Color components', []), x.get('Colorspace', ''))
-                if h:
-                    crow.append((x['Name'], h, a, x.get('Colorspace'), x.get('Appearance', ''), s['rel']))
-    L += ['## Colours (named colours from Asset Catalog)', '', 'Hex is the raw component values in the stated colour space (P3 values are not converted to sRGB). Only named catalog colours are listed; colours hard-coded in code or in the binary are not recoverable.', '',
-          md_table(['name', 'hex', 'alpha', 'colorspace', 'appearance', 'source'], crow)]
-    # candidates
-    cand, sdk = [], {}
-    for s in sections:
-        main = not THIRD_PARTY.search(s['rel'])
-        seen = set()
-        for r in s['rows']:
-            if r[1] not in ('Image', 'PackedImage') or not r[8] or r[0] in seen:
-                continue
-            if BRAND.search(r[0]) or MARKER.search(r[0]):
-                seen.add(r[0])
-                if main:
-                    kind = 'brand/logo' if BRAND.search(r[0]) else 'map marker'
-                    cand.append((kind, 'selected/active' if SELECTED.search(r[0]) else '', r[0], f'assetcatalog/{s["slug"]}/png/' + sorted(r[8].split(';'))[-1], f'{r[3]}x{r[4]}', r[9]))
-                else:
-                    sdk[s['rel']] = sdk.get(s['rel'], 0) + 1
-    for f in loose:
-        if (BRAND.search(f.name) or MARKER.search(f.name)) and 'Frameworks' not in f.parts and not any(p.endswith('.bundle') for p in f.parts):
-            cand.append(('brand/logo' if BRAND.search(f.name) else 'map marker', 'selected/active' if SELECTED.search(f.name) else '', f.name, f'raw/{rel(f)}', '', rel(f)))
-    cand.sort()
-    L += ['## Brand logo and map marker candidates', '', 'Matched by name only (logo, brand, splash, marker, pin, annotation, cluster, scooter, bike, vehicle, parking, zone, map), from the app\'s own catalogs (everything not under Frameworks/, PlugIns/ or a known SDK name) and loose app-root files; one row per asset name, path shows the highest-scale PNG. Look at the PNGs before using one.', '',
-          md_table(['kind', 'state', 'original name', 'exported / file (under ipa/)', 'px', 'source in IPA'], cand),
-          'Name matches inside SDK/third-party catalogs (not listed, see each index.csv): ' + (', '.join(f'`{k}` {v}' for k, v in sdk.items()) or 'none') + '.', '']
-    # loose
-    L += ['## Loose image, PDF, SVG and media files', '', f'{len(loose)} files outside Asset Catalogs. By extension: ' +
-          ', '.join(f'{e} {sum(1 for f in loose if f.suffix.lower() == e)}' for e in sorted({f.suffix.lower() for f in loose})) + '.', '']
-    L.append(md_table(['original name', 'size', 'source in IPA'], [(f.name, f.stat().st_size, rel(f)) for f in loose[:400]]))
-    if len(loose) > 400:
-        L.append(f'_{len(loose) - 400} more not shown; use `find raw -type f`._\n')
-    # lottie
-    L += ['## Lottie animations', '', 'Recognised by JSON with `v` and `layers` fields.', '',
-          md_table(['original name', 'lottie v', 'layers', 'size WxH', 'source in IPA'],
-                   [(f.name + (f' ({note})' if note else ''), d.get('v'), len(d['layers']), f'{d.get("w")}x{d.get("h")}', rel(f)) for f, d, note in lotties])]
-    # fonts
-    frows = fonts_info(fonts, raw, TTFont)
-    L += ['## Fonts', '', f'Font files are for local reference only; do not commit or publish them (licensing). UIAppFonts: {plist.get("UIAppFonts")}.', '',
-          md_table(['file', 'PostScript name', 'family / style', 'weight class (400 regular, 700 bold)', 'source in IPA'], frows)]
-    # flutter / rn
-    L += ['## Flutter artefacts', '', f'{len(flutter)} files under flutter_assets.' if flutter else '_none_', '']
-    if flutter:
-        L.append(md_table(['source in IPA'], [(x,) for x in flutter[:300]]))
-    L += ['## React Native artefacts', '', md_table(['source in IPA'], [(x,) for x in rn])]
-    (out / 'inventory.md').write_text('\n'.join(L))
+    scan = scan_bundle(raw, app)
+    scan['raw'] = raw
+    frows = fonts_info(scan['fonts'], raw, TTFont)
+    markdown, crow, cand = ipa_report.render_inventory_md(product, ipa.name, plist, plist_rows, perms, stack, evidence, scan['nibs'], cat_note, sections, cat_summary, scan, frows)
+    (out / 'inventory.md').write_text(markdown)
     print(f'{product}: {stack}; catalogs {len(sections)}, PNG {sum(len(v) for s in sections for v in s["ok"].values())}, '
-          f'loose {len(loose)}, fonts {len(frows)}, lottie {len(lotties)}, colours {len(crow)}, candidates {len(cand)} -> {out / "inventory.md"}')
+          f'loose {len(scan["loose"])}, fonts {len(frows)}, lottie {len(scan["lotties"])}, colours {len(crow)}, candidates {len(cand)} -> {out / "inventory.md"}')
 
 
 if __name__ == '__main__':
