@@ -314,29 +314,34 @@
     },
     // Data credits a mock must show but the real app doesn't (map tiles): IosDevice.credit() posts them here.
     credit(html) {
-      const copy = (source, target) => {
-        for (const node of source.childNodes) {
-          if (node.nodeType === Node.TEXT_NODE) { target.append(node.textContent); continue; }
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (node.tagName === 'A') {
-            let href = null;
-            try {
-              const url = new URL(node.getAttribute('href') ?? '', location.href);
-              if (url.protocol === 'http:' || url.protocol === 'https:') href = url.href;
-            } catch { /* invalid URLs are copied as text */ }
-            if (href) {
-              const a = document.createElement('a');
-              a.href = href;
-              a.textContent = node.textContent;
-              target.append(a);
-              continue;
-            }
-          }
-          copy(node, target);
-        }
-      };
+      const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+      const decode = text => text.replace(/&(#x?[\da-f]+|\w+);/gi, (raw, entity) => {
+        if (entity[0] !== '#') return entities[entity.toLowerCase()] ?? raw;
+        const hex = entity[1]?.toLowerCase() === 'x', code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+        return Number.isInteger(code) && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+      });
+      const text = value => { if (value) dom.credit.append(decode(value)); };
       dom.credit.replaceChildren();
-      copy(new DOMParser().parseFromString(String(html ?? ''), 'text/html').body, dom.credit);
+      const source = String(html ?? ''), anchor = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
+      let at = 0, match;
+      while ((match = anchor.exec(source))) {
+        text(source.slice(at, match.index));
+        const attribute = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[1]);
+        const raw = attribute?.[1] ?? attribute?.[2] ?? attribute?.[3];
+        let href = null;
+        try {
+          const url = new URL(decode(raw ?? ''), location.href);
+          if (url.protocol === 'http:' || url.protocol === 'https:') href = url.href;
+        } catch { /* invalid URLs are shown as text */ }
+        if (href) {
+          const a = document.createElement('a');
+          a.href = href;
+          a.textContent = decode(match[2]);
+          dom.credit.append(a);
+        } else text(match[0]);
+        at = anchor.lastIndex;
+      }
+      text(source.slice(at));
     },
     // Fades only the panels, so the brand and backdrop hold still across the loop seam.
     curtain(on) { document.body.classList.toggle('curtain', on); },
