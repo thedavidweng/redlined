@@ -10,12 +10,23 @@ globalThis.IosMapImages = (() => {
 
   const load = src => new Promise((resolve, reject) => Object.assign(new Image(), { src, onload() { resolve(this); }, onerror: () => reject(new Error(`Could not load image ${src.slice(0, 60)}`)) }));
 
+  let scratch, scratchG;
   function draw(map, id, w, h, paint) {  // w, h in pt
-    const canvas = Object.assign(document.createElement('canvas'), { width: w * PR, height: h * PR });
-    const g = canvas.getContext('2d');
-    g.scale(PR, PR);
-    paint(g);
-    map.addImage(id, g.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio: PR });
+    scratch ??= Object.assign(document.createElement('canvas'), { width: 0, height: 0 });
+    scratchG ??= scratch.getContext('2d');
+    const width = w * PR, height = h * PR;
+    if (scratch.width !== width) scratch.width = width;
+    if (scratch.height !== height) scratch.height = height;
+    scratchG.setTransform(1, 0, 0, 1, 0, 0);
+    scratchG.clearRect(0, 0, width, height);
+    scratchG.save();
+    try {
+      scratchG.scale(PR, PR);
+      paint(scratchG);
+    } finally {
+      scratchG.restore();
+    }
+    map.addImage(id, scratchG.getImageData(0, 0, width, height), { pixelRatio: PR });
   }
 
   function tint(img, color) {

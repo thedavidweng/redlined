@@ -6,11 +6,16 @@ globalThis.MobiMarkers = (() => {
   const RED = '#da291c', BLUE = '#3c83f7';
   const { draw } = IosMapImages;
 
-  // Station pin, 50 x 56 pt, anchor bottom: red disc with a white edge, a rim track in dark red, and a white arc over it for the share of docks holding a bike.
-  function pin(map, id, count, share) {
+  function pinCanvas(map, id, paint) {
     draw(map, id, 55, 62, g => {
       g.scale(1.1, 1.1);
-      const cx = 25, cy = 25;
+      paint(g, 25, 25);
+    });
+  }
+
+  // Station pin, 50 x 56 pt, anchor bottom: red disc with a white edge, a rim track in dark red, and a white arc over it for the share of docks holding a bike.
+  function pin(map, id, count, share) {
+    pinCanvas(map, id, (g, cx, cy) => {
       g.lineJoin = 'round';
       g.beginPath(); g.moveTo(19.5, 44); g.lineTo(25, 54.5); g.lineTo(30.5, 44); g.closePath();
       g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 4; g.fill(); g.stroke();
@@ -27,9 +32,7 @@ globalThis.MobiMarkers = (() => {
 
   // Unavailable station marker: dark disc with a white rim and horizontal no-entry bar, with no count.
   function unavailable(map, id) {
-    draw(map, id, 55, 62, g => {
-      g.scale(1.1, 1.1);
-      const cx = 25, cy = 25;
+    pinCanvas(map, id, (g, cx, cy) => {
       g.beginPath(); g.arc(cx, cy, 22, 0, 2 * Math.PI); g.fillStyle = '#fff'; g.fill();
       g.beginPath(); g.arc(cx, cy, 19.5, 0, 2 * Math.PI); g.fillStyle = '#5c6469'; g.fill();
       g.lineCap = 'butt'; g.lineWidth = 6; g.strokeStyle = '#fff';
