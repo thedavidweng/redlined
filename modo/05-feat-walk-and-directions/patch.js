@@ -39,10 +39,13 @@
     });
     // The pin that is selected, or null: the sheet is only shown while a pin is selected (sheet.js sets its inline visibility).
     const sheetEl = $('.sheet');
+    const key = (station, plate) => `${station}\0${plate}`;
+    const exact = new Map(data.pins.features.map(f => [key(f.properties.station, f.properties.plate), f.properties.n]));
+    const atStation = new Map(data.pins.features.map(f => [f.properties.station, f.properties.n]).reverse());  // reverse: first pin wins, as find() did
     const selected = () => {
       if (sheetEl.style.visibility !== 'visible') return null;
       const station = $('.card [data-station]').textContent, plate = $('[data-plate]').textContent;
-      return (data.pins.features.find(f => f.properties.station === station && f.properties.plate === plate) ?? data.pins.features.find(f => f.properties.station === station))?.properties.n ?? null;
+      return exact.get(key(station, plate)) ?? atStation.get(station) ?? null;
     };
 
     // The route: a dotted navy line from the user dot to the pin, under the markers, faded in with the mock's own ease (out-cubic).

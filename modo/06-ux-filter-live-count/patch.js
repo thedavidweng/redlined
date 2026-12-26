@@ -62,18 +62,29 @@
       });
       return id;
     };
-    let members = () => 0;
+    const byGroup = new Map();
+    for (const f of data.pins.features) {
+      const list = byGroup.get(f.properties.group) ?? [];
+      list.push(f.properties.n);
+      byGroup.set(f.properties.group, list);
+    }
+    let counts = new Map();
     const feed = () => map.getSource('modo-clusters').setData({
       type: 'FeatureCollection',
-      features: data.clusters.features.filter(f => members(f.properties.k) > 0).map(f => {
-        const count = members(f.properties.k);
+      features: data.clusters.features.filter(f => counts.get(f.properties.k) > 0).map(f => {
+        const count = counts.get(f.properties.k);
         return { ...f, properties: { ...f.properties, count, image: disc(count) } };
       }),
     });
     function filterMap(keep) {
       const set = keep && new Set(keep);
       for (const id of LAYERS) map.setFilter(id, set ? ['all', original[id], ['in', ['get', 'n'], ['literal', keep]]] : original[id]);
-      members = k => data.pins.features.filter(f => f.properties.group === k && (!set || set.has(f.properties.n))).length;
+      counts = new Map();
+      for (const [k, list] of byGroup) {  // one pass over disjoint group members
+        let count = 0;
+        if (set) for (const pin of list) { if (set.has(pin)) count++; } else count = list.length;
+        counts.set(k, count);
+      }
       feed();
     }
 

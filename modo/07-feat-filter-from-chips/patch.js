@@ -26,10 +26,11 @@
     const backdrop = $('.backdrop'), sheetEl = $('.sheet'), page = $('.page');
 
     // The selected car's pin number, read back from the sheet (the mock does not expose it).
+    const key = (station, plate) => `${station}\0${plate}`;
+    const byKey = new Map(data.pins.features.map(f => [key(f.properties.station, f.properties.plate), f.properties.n]));
     const selected = () => {
       if (sheetEl.style.visibility !== 'visible') return null;
-      const station = $('.card [data-station]').textContent, plate = $('[data-plate]').textContent;
-      return data.pins.features.find(f => f.properties.station === station && f.properties.plate === plate)?.properties.n ?? null;
+      return byKey.get(key($('.card [data-station]').textContent, $('[data-plate]').textContent)) ?? null;
     };
 
     // ---- Chips ----------------------------------------------------------------------------------------------------------------------------
