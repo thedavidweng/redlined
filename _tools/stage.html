@@ -320,7 +320,7 @@
         const hex = entity[1]?.toLowerCase() === 'x', code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
         return Number.isInteger(code) && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
       });
-      const text = value => { if (value) dom.credit.append(decode(value)); };
+      const text = value => { if (value) dom.credit.append(document.createTextNode(decode(value))); };
       dom.credit.replaceChildren();
       const source = String(html ?? ''), anchor = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
       let at = 0, match;
