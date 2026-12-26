@@ -3,6 +3,7 @@ import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import ipa_inventory
 import ipa_report
@@ -109,6 +110,51 @@ class WalkRouteTests(unittest.TestCase):
         self.assertEqual(trimmed[-1], [1, 0])
         self.assertIn([0, 0], trimmed)
         self.assertIn([1, 0], trimmed)
+
+    def test_write_routes_matches_generated_format(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / 'routes.js'
+            walk_routes.write_routes(out, 'Routes', [{'distance': 1.0, 'duration': 2.0, 'coordinates': [[0, 0], [1, 1]]}], 'cmd')
+            self.assertEqual(out.read_text(), '// Generated, do not edit. Walking routes from routing.openstreetmap.de (OSRM foot profile, OpenStreetMap data).\n'
+                                               '// Regenerate: cmd\n'
+                                               'globalThis.Routes = [\n'
+                                               '  {"distance":1.0,"duration":2.0,"coordinates":[[0,0],[1,1]]}\n'
+                                               '];\n')
+
+    def test_main_preserves_cli_output_contract(self):
+        result = {'distance': 1.0, 'duration': 2.0, 'coordinates': [[0, 0], [1, 1]], 'name': 'Main Street'}
+        with TemporaryDirectory() as directory:
+            src = Path(directory) / 'in.json'
+            out = Path(directory) / 'routes.js'
+            src.write_text(json.dumps({'from': [0, 0], 'to': [[1, 1]]}))
+            with patch.object(walk_routes, 'route', return_value=result) as route, patch.object(walk_routes.time, 'sleep'), patch('builtins.print'):
+                walk_routes.main(src, out, 'Routes', profile='car', names=True)
+            text = out.read_text()
+
+        route.assert_called_once_with([0, 0], [1, 1], 'car', True)
+        self.assertIn('// Regenerate: uv run python _tools/walk_routes.py ' + str(src) + ' ' + str(out) + ' Routes --profile car --names\n', text)
+        self.assertIn('"name":"Main Street"', text)
+
+    def test_extract_and_route_prepares_routes_and_writes_in_process(self):
+        seen = []
+
+        async def extract(url, expression):
+            seen.append((url, expression))
+            return {'from': [0, 0], 'to': [[1, 1]], 'extra': True}
+
+        def prepare(data):
+            return {'from': data['from'], 'to': [[2, 2]]}, data['extra']
+
+        with patch.object(walk_routes, 'extract', extract), \
+             patch.object(walk_routes, 'fetch_routes', return_value=['route']) as fetch, \
+             patch.object(walk_routes, 'write_routes') as write:
+            context, routes = walk_routes.extract_and_route('url', 'expression', 'out.js', 'Routes', 'regenerate',
+                                                            profile='car', names=True, prepare=prepare)
+
+        self.assertEqual(seen, [('url', 'expression')])
+        self.assertEqual((context, routes), (True, ['route']))
+        fetch.assert_called_once_with({'from': [0, 0], 'to': [[2, 2]]}, 'car', True)
+        write.assert_called_once_with('out.js', 'Routes', ['route'], 'regenerate', 'car')
 
 
 if __name__ == '__main__':

@@ -109,6 +109,11 @@
   const single = params.get('layout') === 'single';
   let W = 1920, H = 1080;  // the canvas; single layout sizes it to the mock
   const $ = selector => document.querySelector(selector);
+  const dom = {
+    product: $('#product'), number: $('#number'), credit: $('#credit'), finger: $('#finger'),
+    before: { panel: $('#before'), win: $('#before .window'), ring: $('#before .ring'), receipt: $('#before .receipt') },
+    after: { panel: $('#after'), win: $('#after .window'), ring: $('#after .ring'), receipt: $('#after .receipt') },
+  };
   let config = null, redlines = [], redline = null, gen = 0, waiters = new Set(), finger = { x: W / 2, y: H + 100 };
   const STALE = new Error('stopped');  // thrown into whatever a stop() interrupts
 
@@ -138,13 +143,14 @@
     requestAnimationFrame(() => frames().forEach(frame => frame.contentWindow?.postMessage({ redlined: 'scale-request' }, '*')));
     // "Deliverect Pickup Manager": the product in full weight, the surface after it. No separator glyph.
     const [name, ...rest] = (config.label ?? config.name).split(' · ');
-    $('#product').innerHTML = `<b>${name}</b>${rest.map(part => ` ${part}`).join('')}`;
+    dom.product.innerHTML = `<b>${name}</b>${rest.map(part => ` ${part}`).join('')}`;
   });
 
   const now = () => Date.now() / 1000;
   const sleep = s => { const g = gen; return new Promise((resolve, reject) => setTimeout(() => g === gen ? resolve() : reject(STALE), s * 1000)); };
   const waitFor = (frame, type) => new Promise((resolve, reject) => waiters.add({ frame, type, resolve, reject }));
-  const frames = () => [...document.querySelectorAll('.window iframe')];
+  const frameByWindow = new Map();
+  const frames = () => [...frameByWindow.values()];
   let displayScale = 1;
   const scaleOf = frame => frame.getBoundingClientRect().width / frame.offsetWidth;
   function sendScale(frame) { if (frame.contentWindow) send(frame, { redlined: 'scale', scale: displayScale * scaleOf(frame) }); }
@@ -154,7 +160,7 @@
   // A mock in a panel. mode 'still': loads, freezes itself and reports 'frozen'. 'live': reports 'ready', then plays on 'run'.
   // `under` stacks the new frame below a frozen one in the same window, so the swap never flashes.
   function mount(side, mode, under) {
-    const win = $(`#${side} .window`), frame = document.createElement('iframe'), box = win.getBoundingClientRect();
+    const win = dom[side].win, frame = document.createElement('iframe'), box = win.getBoundingClientRect();
     const scale = config.device ? box.width / config.device.width : box.width / 1000;
     frame.style.transform = `scale(${scale})`;
     if (config.device) frame.style.width = `${config.device.width}px`;
@@ -163,14 +169,21 @@
     for (const [key, value] of [['redline', redline], ['side', side], ['play', mode], ...new URLSearchParams(extra)]) url.searchParams.set(key, value);
     frame.src = url;
     under ? under.before(frame) : win.prepend(frame);
+    frameByWindow.set(frame.contentWindow, frame);
     return frame;
   }
-  let extra = '';  // the storyboard's `query`: extra mock URL params (e.g. state=booked), read from clip.js by script tag
+  let extra = '', clipScript = null;  // the storyboard's `query`: extra mock URL params (e.g. state=booked), read from clip.js by script tag
+
+  function removeFrame(frame) {
+    const win = frame.contentWindow;
+    if (win) frameByWindow.delete(win);
+    frame.remove();
+  }
 
   function send(frame, message) { frame.contentWindow.postMessage(message, '*'); }
 
   function reset() {
-    for (const frame of frames()) frame.remove();  // a removed iframe takes its timers and WebGL contexts with it
+    for (const frame of frames()) removeFrame(frame);  // a removed iframe takes its timers and WebGL contexts with it
     for (const side of ['before', 'after']) { stage.receipt(side, null); stage.ring(side, null); }
     stage.focus(null);
     if (single) document.body.dataset.show = 'before';
@@ -200,7 +213,7 @@
     const t0 = now();
     const fresh = mount('after', 'live', after);
     await Promise.all([frozen, waitFor(fresh, 'ready')]);
-    after?.remove();
+    if (after) removeFrame(after);
     stage.marks.push({ kind: 'cut', t0, t1: now() });
     if (single) { stage.focus('after'); await sleep(0.7); }  // crossfade in place, then After starts
     done = waitFor(fresh, 'done');
@@ -221,10 +234,12 @@
       redline = name;
       // Posting number only; the folder name and explanations belong in the caption.
       const n = redlines.find(r => r.folder === name)?.n;
-      $('#number').innerHTML = n ? `No.<b>${String(n).padStart(2, '0')}</b>` : '';
+      dom.number.innerHTML = n ? `No.<b>${String(n).padStart(2, '0')}</b>` : '';
       // The storyboard may ask for extra mock params (query); the stage reads them from clip.js itself, a script tag works across origins.
       extra = await new Promise(resolve => {
-        document.head.append(Object.assign(document.createElement('script'), { src: `../${product}/${name}/clip.js`, onload: () => resolve(globalThis.redlineClip?.query ?? ''), onerror: () => resolve('') }));
+        clipScript?.remove();
+        clipScript = Object.assign(document.createElement('script'), { src: `../${product}/${name}/clip.js`, onload: () => resolve(globalThis.redlineClip?.query ?? ''), onerror: () => resolve('') });
+        document.head.append(clipScript);
       });
       globalThis.redlineClip = undefined;
       if (g !== gen) return;
@@ -263,17 +278,17 @@
     // Wide: dims the side not playing. Single: shows the side (null keeps the current one).
     focus(side) {
       if (single) { if (side) document.body.dataset.show = side; return; }
-      for (const s of ['before', 'after']) $(`#${s}`).classList.toggle('dim', side && s !== side);
+      for (const s of ['before', 'after']) dom[s].panel.classList.toggle('dim', side && s !== side);
     },
     receipt(side, html) {
-      const el = $(`#${side} .receipt`);
+      const el = dom[side].receipt;
       if (html) el.innerHTML = html;
       el.classList.toggle('on', Boolean(html));
     },
     // Outline around an element of the mock, drawn here, over the iframe and under the finger. rect is in the window's own px (the iframe's offset
     // and scale already applied), or null to remove it. tone: 'hl' | 'bad' | 'good'. Same language as Deliverect's cap-hl/bad/good: the outline tightens 8px to 3px and fades in.
     ring(side, rect, tone) {
-      const el = $(`#${side} .ring`), pad = 4;  // breathing room between the element and the outline's resting position
+      const el = dom[side].ring, pad = 4;  // breathing room between the element and the outline's resting position
       if (!rect) { el.classList.remove('on'); return; }
       el.classList.remove('hl', 'bad', 'good');
       el.classList.add(tone);
@@ -281,13 +296,13 @@
       if (!el.classList.contains('on')) { void el.offsetWidth; el.classList.add('on'); }  // commit the 8px start so the tighten-in animates
     },
     finger(x, y, on = true) {
-      const f = $('#finger');
+      const f = dom.finger;
       finger = { x, y };
       f.style.translate = `${x}px ${y}px`;
       f.classList.toggle('on', on);
     },
     press(down) {
-      const f = $('#finger');
+      const f = dom.finger;
       f.classList.toggle('down', down);
       if (down) {
         const r = document.createElement('div');
@@ -298,7 +313,36 @@
       }
     },
     // Data credits a mock must show but the real app doesn't (map tiles): IosDevice.credit() posts them here.
-    credit(html) { $('#credit').innerHTML = html; },
+    credit(html) {
+      const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+      const decode = text => text.replace(/&(#x?[\da-f]+|\w+);/gi, (raw, entity) => {
+        if (entity[0] !== '#') return entities[entity.toLowerCase()] ?? raw;
+        const hex = entity[1]?.toLowerCase() === 'x', code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+        return Number.isInteger(code) && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+      });
+      const text = value => { if (value) dom.credit.append(document.createTextNode(decode(value))); };
+      dom.credit.replaceChildren();
+      const source = String(html ?? ''), anchor = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
+      let at = 0, match;
+      while ((match = anchor.exec(source))) {
+        text(source.slice(at, match.index));
+        const attribute = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[1]);
+        const raw = attribute?.[1] ?? attribute?.[2] ?? attribute?.[3];
+        let href = null;
+        try {
+          const url = new URL(decode(raw ?? ''), location.href);
+          if (url.protocol === 'http:' || url.protocol === 'https:') href = url.href;
+        } catch { /* invalid URLs are shown as text */ }
+        if (href) {
+          const a = document.createElement('a');
+          a.href = href;
+          a.textContent = decode(match[2]);
+          dom.credit.append(a);
+        } else text(match[0]);
+        at = anchor.lastIndex;
+      }
+      text(source.slice(at));
+    },
     // Fades only the panels, so the brand and backdrop hold still across the loop seam.
     curtain(on) { document.body.classList.toggle('curtain', on); },
   };
@@ -315,7 +359,7 @@
       }
       return;
     }
-    const frame = frames().find(f => f.contentWindow === source);
+    const frame = frameByWindow.get(source);
     if (!frame || 'stale' in frame.dataset) return;
     const side = frame.closest('.panel').id;
     for (const w of [...waiters]) if (w.frame === frame && w.type === data.redlined) { waiters.delete(w); w.resolve(); }
@@ -324,7 +368,7 @@
     if (data.redlined === 'scale-request') sendScale(frame);
     if (data.redlined === 'ring') {
       const k = data.rect ? scaleOf(frame) : 1;
-      stage.ring(side, data.rect && Object.fromEntries(Object.entries(data.rect).map(([key, value]) => [key, value * k])), data.tone);
+      stage.ring(side, data.rect && { left: data.rect.left * k, top: data.rect.top * k, width: data.rect.width * k, height: data.rect.height * k }, data.tone);
     }
     if (data.redlined === 'receipt') stage.receipt(side, data.html);
     if (data.redlined === 'credit') stage.credit(data.html);
