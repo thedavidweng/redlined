@@ -16,6 +16,8 @@ globalThis.LimeMarkers = (() => {
   async function add(map, data) {
     await document.fonts.load('500 13px Poppins').catch(() => {});
     const [scooter, bike, walker] = await Promise.all([load(LimeAssets.scooter), load(LimeAssets.bike), load(LimeAssets.walker)]);
+    const whiteWalker = tinted(walker, '#fff');
+    const measure = document.createElement('canvas').getContext('2d');
 
     // Scooter: white disc, green ring, black glyph. The nearest one is larger.
     for (const [id, d, glyphSize] of [['lime-scooter', 32, 21.6], ['lime-scooter-near', 40, 27.4]]) {
@@ -47,12 +49,11 @@ globalThis.LimeMarkers = (() => {
     const pill = minutes => {
       const id = `lime-walk-${minutes}`, text = `${minutes} min`;
       if (map.hasImage(id)) return id;
-      const g0 = document.createElement('canvas').getContext('2d');
-      g0.font = '500 13px Poppins, system-ui, sans-serif';
-      const w = Math.round(25.5 + g0.measureText(text).width + 11);
+      measure.font = '500 13px Poppins, system-ui, sans-serif';
+      const w = Math.round(25.5 + measure.measureText(text).width + 11);
       draw(map, id, w, 23, g => {
         roundRect(g, 0, 0, w, 23, 8); g.fillStyle = SLATE; g.fill();
-        glyph(g, tinted(walker, '#fff'), 15.3, 11.5, 16);
+        glyph(g, whiteWalker, 15.3, 11.5, 16);
         g.fillStyle = '#fff'; g.font = '500 13px Poppins, system-ui, sans-serif'; g.textBaseline = 'middle'; g.fillText(text, 25.5, 12);
       });
       return id;
