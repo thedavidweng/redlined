@@ -37,6 +37,9 @@
   // The real app shows no OpenFreeMap credit (nor Mapbox's wordmark, which this mock does not imitate), so the credit sits outside the mock: the device frame puts it in the page corner.
   IosDevice.credit('<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
   const app = document.querySelector('#app'), $ = q => app.querySelector(q), device = document.querySelector('.ios-device');
+  const dataList = key => [...app.querySelectorAll(`[data-${key}]`)];
+  const vehicleEls = Object.fromEntries(['model', 'plate', 'fuel', 'walk', 'walk-short', 'minutes', 'address'].map(key => [key, dataList(key)]));
+  const parkingEls = Object.fromEntries(['pname', 'phours', 'pdist', 'pshort', 'pdetails'].map(key => [key, dataList(key)]));
   const money = v => `$${v.toFixed(2)}`;
   const { price } = EvoData;
   $('[data-access]').textContent = money(price.accessFee);
@@ -52,14 +55,14 @@
   function fill(n) {
     const f = EvoData.vehicles.features[n].properties, w = EvoData.walk(n);
     const text = { model: f.model, plate: f.plate, fuel: f.fuel, walk: w.km.toFixed(2), 'walk-short': w.km.toFixed(1), minutes: w.minutes, address: f.address };
-    for (const [key, value] of Object.entries(text)) app.querySelectorAll(`[data-${key}]`).forEach(e => e.textContent = value);
+    for (const [key, value] of Object.entries(text)) vehicleEls[key].forEach(e => e.textContent = value);
     selected = n;
     app.classList.add('is-selected');
   }
   function fillParking(n) {
     const f = EvoData.parking.features[n].properties;
     const text = { pname: f.name, phours: f.hours, pdist: `> ${EvoData.distance(n).toFixed(2)} km`, pshort: f.short, pdetails: f.details };
-    for (const [key, value] of Object.entries(text)) app.querySelectorAll(`[data-${key}]`).forEach(e => e.textContent = value);
+    for (const [key, value] of Object.entries(text)) parkingEls[key].forEach(e => e.textContent = value);
     spot = n;
     app.classList.add('is-selected');
   }
@@ -123,15 +126,28 @@
     const layers = trip ? ['evo-parking'] : ['evo-cars', 'evo-parking'];
     map.on('click', e => {
       const r = 22, hits = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers });
-      const away = f => { const p = map.project(f.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - 20 - e.point.y); };
-      const hit = hits.sort((a, b) => away(a) - away(b))[0];
+      let hit = null, nearest = Infinity;
+      for (const candidate of hits) {
+        const p = map.project(candidate.geometry.coordinates), dx = p.x - e.point.x, dy = p.y - 20 - e.point.y, away = dx * dx + dy * dy;
+        if (away < nearest) { nearest = away; hit = candidate; }
+      }
       if (!hit) deselect();
       else if (hit.layer.id === 'evo-parking') { if (hit.properties.n !== spot) selectSpot(hit.properties.n); }
       else if (hit.properties.n !== selected) select(hit.properties.n);
     });
     if (matchMedia('(hover: hover)').matches) {
-      const over = e => map.getCanvas().style.cursor = map.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers }).length ? 'pointer' : '';
-      map.on('mousemove', over);
+      const canvas = map.getCanvas();
+      let frame = null, point = null, hovering = false;
+      const probe = () => {
+        frame = null;
+        if (!point) return;
+        const over = map.queryRenderedFeatures([[point.x - 12, point.y - 12], [point.x + 12, point.y + 12]], { layers }).length > 0;
+        if (over !== hovering) { hovering = over; canvas.style.cursor = over ? 'pointer' : ''; }
+      };
+      map.on('mousemove', e => {
+        point = { x: e.point.x, y: e.point.y };
+        if (frame == null) frame = requestAnimationFrame(probe);
+      });
     }
     patch?.apply({ root: app, map, data: EvoData });
   });
