@@ -3,7 +3,7 @@
 # only matters for authoring and posting: tooling, docs, READMEs, GIFs and every media/ folder (recorded clips are
 # local-only, for X; the pages run the mocks live through _tools/stage.html). Run by hand:
 #   python3 _tools/build.py   → _site/  (preview: cd _site && python3 -m http.server)
-import pathlib, shutil, sys
+import os, pathlib, shutil, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from sync import ROOT, sync
@@ -16,27 +16,51 @@ KEEP = {'_tools/brand.css', '_tools/logo.svg', '_tools/stage.html', '_tools/play
         '_tools/previewer.css', '_tools/previewer.js'}  # the only _tools/ files pages link to
 
 
+def wanted_parts(parts, name, suffix):
+    if parts[0] == '_tools':
+        return '/'.join(parts) in KEEP
+    return not (any(part in SKIP_DIRS for part in parts) or suffix in SKIP_SUFFIXES or name in SKIP_NAMES
+                or any(part.startswith('.frames-') for part in parts))
+
+
 def wanted(rel):
-    if rel.parts[0] == '_tools':
-        return rel.as_posix() in KEEP
-    return not (SKIP_DIRS & set(rel.parts) or rel.suffix in SKIP_SUFFIXES or rel.name in SKIP_NAMES
-                or any(p.startswith('.frames-') for p in rel.parts))
+    return wanted_parts(rel.parts, rel.name, rel.suffix)
+
+
+def suffix(name):
+    dot = name.rfind('.')
+    return name[dot:] if 0 < dot < len(name) - 1 else ''
+
+
+def wanted_files():
+    files = []
+    root = os.fspath(ROOT)
+    rootlen = len(root) + 1
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS and not name.startswith('.frames-')]
+        reldir = dirpath[rootlen:]
+        for name in filenames:
+            src = dirpath + os.sep + name
+            rel = reldir + os.sep + name if reldir else name
+            if wanted_parts(rel.split(os.sep), name, suffix(name)) and os.path.isfile(src):
+                files.append((rel, src))
+    return [(src, rel) for rel, src in sorted(files)]
 
 
 def build():
     sync()
     shutil.rmtree(OUT, ignore_errors=True)
-    total = 0
-    for src in sorted(ROOT.rglob('*')):
-        rel = src.relative_to(ROOT)
-        if not src.is_file() or not wanted(rel):
-            continue
+    total = copied = 0
+    copied_nojekyll = False
+    for src, rel in wanted_files():
         dst = OUT / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+        copied += 1
+        copied_nojekyll |= rel == '.nojekyll'
         total += dst.stat().st_size
     (OUT / '.nojekyll').touch()  # folders like _tools/ and _shared/ must be served as-is
-    print(f'_site: {sum(1 for p in OUT.rglob("*") if p.is_file())} files, {total / 1e6:.1f} MB')
+    print(f'_site: {copied + (0 if copied_nojekyll else 1)} files, {total / 1e6:.1f} MB')
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ out.js:   classic script, globalThis.<GlobalName> = [{ "distance": m, "duration"
 Router: OSM Germany (routing.openstreetmap.de), queried one at a time with a short delay. Profiles: foot (default, routed-foot) and
 car (routed-car, driving: one-ways and turn rules apply, no live traffic).
 """
-import json, math, sys, time, urllib.request
+import asyncio, json, math, sys, time, urllib.request
 
 PROFILES = {'foot': 'routed-foot/route/v1/foot', 'car': 'routed-car/route/v1/driving'}
 URL = 'https://routing.openstreetmap.de/{}/{},{};{},{}?overview=full&geometries=geojson'
@@ -65,19 +65,54 @@ def route(a, b, profile='foot', names=False):
     return result
 
 
-def main(src, out, name, profile='foot', names=False):
-    spec = json.load(open(src))
+def fetch_routes(spec, profile='foot', names=False):
     start = [round(v, 6) for v in spec['from']]
     routes = []
     for i, to in enumerate(spec['to']):
         routes.append(route(start, [round(v, 6) for v in to], profile, names))
         print(i, routes[-1]['distance'], 'm', routes[-1]['duration'], 's', file=sys.stderr)
         time.sleep(1)
-    flags = (f' --profile {profile}' if profile != 'foot' else '') + (' --names' if names else '')
-    head = (f'// Generated, do not edit. {LABELS[profile]}\n'
-            f'// Regenerate: uv run python _tools/walk_routes.py {src} {out} {name}{flags}\n')
+    return routes
+
+
+def write_routes(out, name, routes, regenerate, profile='foot'):
+    head = f'// Generated, do not edit. {LABELS[profile]}\n// Regenerate: {regenerate}\n'
     body = ',\n'.join('  ' + json.dumps(r, separators=(',', ':')) for r in routes)
-    open(out, 'w').write(f'{head}globalThis.{name} = [\n{body}\n];\n')
+    with open(out, 'w') as f:
+        f.write(f'{head}globalThis.{name} = [\n{body}\n];\n')
+
+
+async def extract(url, expression):
+    from playwright.async_api import async_playwright
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.goto(url)
+            return await page.evaluate(expression)
+        finally:
+            await browser.close()
+
+
+def extract_and_route(url, expression, out=None, name=None, regenerate=None, *, profile='foot', names=False, prepare=None):
+    """Read route input from a mock page, call route() in-process, and optionally write the standard routes.js.
+
+    prepare(data) may return (request, context) when the page data needs filtering; the context is returned with the routes."""
+    data = asyncio.run(extract(url, expression))
+    request, context = prepare(data) if prepare else (data, data)
+    routes = fetch_routes(request, profile, names)
+    if out is not None:
+        write_routes(out, name, routes, regenerate, profile)
+    return context, routes
+
+
+def main(src, out, name, profile='foot', names=False):
+    with open(src) as f:
+        spec = json.load(f)
+    routes = fetch_routes(spec, profile, names)
+    flags = (f' --profile {profile}' if profile != 'foot' else '') + (' --names' if names else '')
+    regenerate = f'uv run python _tools/walk_routes.py {src} {out} {name}{flags}'
+    write_routes(out, name, routes, regenerate, profile)
 
 
 if __name__ == '__main__':

@@ -5,31 +5,42 @@
 (() => {
   const { product, label, redlines } = REDLINED;
   const $ = selector => document.querySelector(selector);
+  const el = {
+    product: $('#product'), seg: $('#seg'), screen: $('#screen'), stage: $('#stage'), empty: $('#empty'), n: $('#n'), title: $('#title'), caption: $('#caption'),
+    live: $('#live'), original: $('#original'), prev: $('#prev'), next: $('#next'), replay: $('#replay-btn'), nav: $('nav'),
+  };
   const [name, ...rest] = label.split(' · ');
-  $('#product').innerHTML = `<b>${name}</b>${rest.map(part => ` ${part}`).join('')}`;
+  el.product.innerHTML = `<b>${name}</b>${rest.map(part => ` ${part}`).join('')}`;
 
-  const seg = $('#seg'), screen = $('#screen'), stage = $('#stage'), empty = $('#empty');
+  const buttons = new Map();
   for (const { folder, n, title } of redlines) {
     const b = document.createElement('button');
     b.textContent = `${n}. ${title}`;
     b.dataset.folder = folder;
+    b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => go(folder));
-    seg.append(b);
+    buttons.set(folder, b);
+    el.seg.append(b);
   }
 
   // The stage canvas is scaled down to fit the player box; the screen takes the scaled size.
   const player = $('.player'), portrait = matchMedia('(orientation: portrait)');
   let size = { w: 1920, h: 1080 }, scale = 1;
+  const fitted = { stageW: NaN, stageH: NaN, scale: NaN, screenW: NaN, screenH: NaN };
   const fit = () => {
     const { width, height } = player.getBoundingClientRect();
     const k = scale = Math.min(width / size.w, height / size.h);
-    Object.assign(stage.style, { width: `${size.w}px`, height: `${size.h}px`, transform: `scale(${k})` });
-    Object.assign(screen.style, { width: `${size.w * k}px`, height: `${size.h * k}px` });
+    if (fitted.stageW !== size.w) { el.stage.style.width = `${size.w}px`; fitted.stageW = size.w; }
+    if (fitted.stageH !== size.h) { el.stage.style.height = `${size.h}px`; fitted.stageH = size.h; }
+    if (fitted.scale !== k) { el.stage.style.transform = `scale(${k})`; fitted.scale = k; }
+    const screenW = size.w * k, screenH = size.h * k;
+    if (fitted.screenW !== screenW) { el.screen.style.width = `${screenW}px`; fitted.screenW = screenW; }
+    if (fitted.screenH !== screenH) { el.screen.style.height = `${screenH}px`; fitted.screenH = screenH; }
     send({ redlined: 'scale', scale: k });
   };
   new ResizeObserver(fit).observe(player);
   addEventListener('message', ({ source, data }) => {
-    if (source !== stage.contentWindow) return;
+    if (source !== el.stage.contentWindow) return;
     // The stage asks for the scale when it mounts; the page may not have posted its first message before that.
     if (data?.redlined === 'scale-request') { send({ redlined: 'scale', scale }); return; }
     if (data?.redlined !== 'size') return;
@@ -38,8 +49,8 @@
     fit();
   });
 
-  let current, loaded = false, visible = true;
-  const send = msg => stage.contentWindow?.postMessage(msg, '*');
+  let current, loaded = false, visible = true, active = null;
+  const send = msg => el.stage.contentWindow?.postMessage(msg, '*');
   // Plays when the page is on screen; stops (and replays from the start later) when it is not. Automatic calls skip a repeat of the same state; Replay forces.
   let sent = '';
   function play(force) {
@@ -49,16 +60,16 @@
     sent = key;
     send(on ? { redlined: 'play', redline: current } : { redlined: 'stop' });
   }
-  stage.addEventListener('load', () => { loaded = true; fit(); play(); });
+  el.stage.addEventListener('load', () => { loaded = true; fit(); play(); });
   // Rotating swaps the stage for the other layout; its load handler plays the current redline again.
   function layout() {
     loaded = false;
     sent = '';
     document.body.classList.toggle('single', portrait.matches);
-    stage.src = `../_tools/stage.html?product=${product}${portrait.matches ? '&layout=single' : ''}`;
+    el.stage.src = `../_tools/stage.html?product=${product}${portrait.matches ? '&layout=single' : ''}`;
   }
   portrait.addEventListener('change', layout);
-  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; play(); }).observe(screen);
+  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; play(); }).observe(el.screen);
   document.addEventListener('visibilitychange', play);
 
   function go(folder) {
@@ -66,23 +77,28 @@
     current = entry.folder;
     if (location.hash !== `#${entry.folder}`) history.replaceState(null, '', `#${entry.folder}`);
     document.title = `${entry.n}: ${entry.title} · Redlined · ${REDLINED.name}`;
-    $('#n').textContent = `NO. ${String(entry.n).padStart(2, '0')}`;
-    $('#title').textContent = entry.title;
-    $('#caption').textContent = entry.caption;
+    el.n.textContent = `NO. ${String(entry.n).padStart(2, '0')}`;
+    el.title.textContent = entry.title;
+    el.caption.textContent = entry.caption;
     const params = new URLSearchParams(entry.query);
     params.set('redline', entry.folder);
     params.delete('side');
-    $('#live').href = `mock/index.html?${params}`;
+    el.live.href = `mock/index.html?${params}`;
     params.set('side', 'before');
-    $('#original').href = `mock/index.html?${params}`;
-    for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.folder === entry.folder));
-    seg.querySelector('[aria-pressed="true"]').scrollIntoView({ block: 'nearest', inline: 'center' });
+    el.original.href = `mock/index.html?${params}`;
+    const button = buttons.get(entry.folder);
+    if (active !== button) {
+      active?.setAttribute('aria-pressed', 'false');
+      active = button;
+      active.setAttribute('aria-pressed', 'true');
+    }
+    active.scrollIntoView({ block: 'nearest', inline: 'center' });
     play();
   }
   const step = n => redlines.length && go(redlines[(redlines.findIndex(r => r.folder === current) + n + redlines.length) % redlines.length].folder);
-  $('#prev').addEventListener('click', () => step(-1));
-  $('#next').addEventListener('click', () => step(1));
-  $('#replay-btn').addEventListener('click', () => play(true));
+  el.prev.addEventListener('click', () => step(-1));
+  el.next.addEventListener('click', () => step(1));
+  el.replay.addEventListener('click', () => play(true));
   document.addEventListener('keydown', event => {
     if (event.key === 'ArrowLeft') step(-1);
     if (event.key === 'ArrowRight') step(1);
@@ -92,13 +108,13 @@
 
   // No redlines yet: the page still opens, and "Try it live" opens the plain mock.
   function showNone() {
-    $('#title').textContent = 'No redlines yet';
-    $('#caption').textContent = 'Redesigns for this product are coming. You can try the current app replica now.';
-    $('#live').href = 'mock/index.html';
-    for (const id of ['#n', '#original', '#replay-btn', 'nav']) $(id).style.display = 'none';
-    stage.remove();
-    empty.textContent = 'No redlines yet.';
-    empty.hidden = false;
+    el.title.textContent = 'No redlines yet';
+    el.caption.textContent = 'Redesigns for this product are coming. You can try the current app replica now.';
+    el.live.href = 'mock/index.html';
+    for (const part of [el.n, el.original, el.replay, el.nav]) part.style.display = 'none';
+    el.stage.remove();
+    el.empty.textContent = 'No redlines yet.';
+    el.empty.hidden = false;
   }
   if (redlines.length) { layout(); go(location.hash.slice(1)); }
   else showNone();
