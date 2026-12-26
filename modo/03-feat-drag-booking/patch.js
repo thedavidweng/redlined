@@ -39,6 +39,36 @@
   }
   const rubber = o => 6 * Math.tanh(Math.abs(o) / 30) * Math.sign(o);  // the pull-back felt at a limit, px
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  function readHour0(strip, fallback = 0) {
+    const label = strip.querySelector('.hour time')?.textContent;
+    if (!label) return fallback || ModoData.now().setMinutes(0, 0, 0);
+    const h = +label.split(' ')[0] % 12 + (label.endsWith('PM') ? 12 : 0), t = ModoData.now(); t.setHours(h, 0, 0, 0);
+    if (t - ModoData.now() > 36e5) t.setDate(t.getDate() - 1);  // the label is the mock's load hour; across midnight that was yesterday's
+    return +t;
+  }
+
+  // Drive the mock's time sheet (see COMMIT above) with the wheels it already owns. toMs maps a patch-local quarter to ms.
+  function createCommitter({ whens, cols, save, toMs }) {
+    function setTime(which, old, d) {
+      whens[which].click();
+      const row = cols[0].querySelector('.pi').offsetHeight, wrap = (v, n) => ((v + n / 2) % n + n) % n - n / 2;
+      const day = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(old).setHours(0, 0, 0, 0)) / 864e5);
+      const rowsBy = [day, wrap((d.getHours() % 12 || 12) - (old.getHours() % 12 || 12), 12), wrap(d.getMinutes() / 15 - old.getMinutes() / 15, 4), (d.getHours() >= 12) - (old.getHours() >= 12)];
+      cols.forEach((c, k) => { c.scrollTop += rowsBy[k] * row; });
+      save.click();
+    }
+    function commit(from, s, e) {
+      const a = new Date(toMs(s)), b = new Date(toMs(e)), a0 = new Date(toMs(from.s)), b0 = new Date(toMs(from.e));
+      if (from.open) return setTime(0, a0, a);
+      const todo = [];
+      if (s !== from.s) todo.push([0, a0, a]);
+      if (e !== from.e) todo.push([1, b0, b]);
+      if (e > from.e) todo.reverse();  // a later end first, so the start never meets the old end
+      todo.forEach(args => setTime(...args));
+    }
+    return { setTime, commit };
+  }
+  const shared = { MON, DAY, Q, OPEN, clock, pageDate, parse, clamp, readHour0, createCommitter };
 
   function drag(root) {
     const $ = q => root.querySelector(q);
@@ -52,7 +82,7 @@
     cap.setAttribute('aria-hidden', 'true'); hit.setAttribute('aria-hidden', 'true');
     const [hl, hr] = hit.children;
 
-    let hour0 = 0, xs = [], yc = 0, busy = [], hours = [], dots = [];
+    let hour0 = 0, xs = [], yc = 0, busy = [], hours = [], dots = [], circles = [];
     let st = null;  // the committed range { s, e, open } in quarters from the strip's first, or null (no time, or not one the strip can show)
     let run = null;  // the live drag
 
@@ -60,15 +90,13 @@
       hours = [...strip.children].filter(el => el.classList?.contains('hour'));
       dots = hours.flatMap(h => [...h.querySelectorAll('.dots svg')]);
       if (dots.length !== N) return false;
-      const label = hours[0].querySelector('time').textContent, h = +label.split(' ')[0] % 12 + (label.endsWith('PM') ? 12 : 0);
-      const t = ModoData.now(); t.setHours(h, 0, 0, 0);
-      if (t - ModoData.now() > 36e5) t.setDate(t.getDate() - 1);  // the label is the mock's load hour; across midnight that was yesterday's
-      hour0 = +t;
+      hour0 = readHour0(strip, hour0);
       // SVG has no offsetLeft: each dot's centre is its hour's layout position plus its rect offset from the hour (rects are scaled by the phone, hence k).
       const k = scale(), at = (d, h) => { const a = d.getBoundingClientRect(), b = h.getBoundingClientRect(); return [h.offsetLeft + (a.left - b.left + a.width / 2) / k, h.offsetTop + (a.top - b.top + a.height / 2) / k]; };
       xs = dots.map((d, q) => at(d, hours[q >> 2])[0]);
       yc = at(dots[0], hours[0])[1];
-      busy = dots.map(d => d.querySelector('circle').getAttribute('fill') === 'none');
+      circles = dots.map(d => { const c = d.querySelectorAll('circle'); return [c[0], c[2]]; });
+      busy = circles.map(([c]) => c.getAttribute('fill') === 'none');
       return true;
     }
     function read() {
@@ -88,8 +116,8 @@
       hours.forEach((h, i) => h.classList.toggle('bridge', s <= 4 * i + 3 && 4 * i + 4 < e));  // the divider between two hours inside the capsule is hidden
       dots.forEach((d, q) => {
         if (busy[q]) return;
-        const c = d.querySelectorAll('circle'), fill = q >= s && q < e ? MINE : FREE;
-        if (c[0].getAttribute('fill') !== fill) { c[0].setAttribute('fill', fill); c[2].setAttribute('fill', fill); }
+        const [c0, c2] = circles[q], fill = q >= s && q < e ? MINE : FREE;
+        if (c0.getAttribute('fill') !== fill) { c0.setAttribute('fill', fill); c2?.setAttribute('fill', fill); }
       });
     }
 
@@ -108,7 +136,11 @@
     // Pointer to the strip's own coordinates (scroll content), whatever the scale of the phone on the stage.
     const scale = () => strip.getBoundingClientRect().width / strip.offsetWidth;
     const toContent = clientX => (clientX - strip.getBoundingClientRect().left) / scale() + strip.scrollLeft;
-    const nearest = x => xs.reduce((best, v, q) => Math.abs(v - x) < Math.abs(xs[best] - x) ? q : best, 0);
+    const nearest = x => {
+      let lo = 0, hi = xs.length - 1;
+      while (lo < hi) { const mid = lo + hi >> 1; if (xs[mid] < x) lo = mid + 1; else hi = mid; }
+      return lo && Math.abs(xs[lo - 1] - x) <= Math.abs(xs[lo] - x) ? lo - 1 : lo;
+    };
 
     function begin(e, mode) {
       if (!st || e.button || run) return;
@@ -164,27 +196,10 @@
         place(from.s, from.e);
         return;
       }
-      commit(from, s, to);
+      committer.commit(from, s, to);
     }
 
-    // Set one time through the mock's own sheet (see COMMIT above). `old` is what the mock holds now; the wheels already show it.
-    function setTime(which, old, d) {
-      whens[which].click();
-      const row = cols[0].querySelector('.pi').offsetHeight, wrap = (v, n) => ((v + n / 2) % n + n) % n - n / 2;
-      const day = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(old).setHours(0, 0, 0, 0)) / 864e5);
-      const rowsBy = [day, wrap((d.getHours() % 12 || 12) - (old.getHours() % 12 || 12), 12), wrap(d.getMinutes() / 15 - old.getMinutes() / 15, 4), (d.getHours() >= 12) - (old.getHours() >= 12)];
-      cols.forEach((c, k) => { c.scrollTop += rowsBy[k] * row; });
-      save.click();
-    }
-    function commit(from, s, e) {
-      const a = new Date(hour0 + s * Q), b = new Date(hour0 + e * Q), a0 = new Date(hour0 + from.s * Q), b0 = new Date(hour0 + from.e * Q);
-      if (from.open) return setTime(0, a0, a);
-      const todo = [];
-      if (s !== from.s) todo.push([0, a0, a]);
-      if (e !== from.e) todo.push([1, b0, b]);
-      if (e > from.e) todo.reverse();  // a later end first, so the start never meets the old end
-      todo.forEach(args => setTime(...args));
-    }
+    const committer = createCommitter({ whens, cols, save, toMs: q => hour0 + q * Q });
 
     for (const [el, mode] of [[hit, 'move'], [hl, 'start'], [hr, 'end']]) {
       el.addEventListener('pointerdown', e => { if (el === hit && e.target !== hit) return; begin(e, mode); });
@@ -198,6 +213,7 @@
   }
 
   const mine = {
+    shared,
     async apply(ctx) {
       await ready;
       await base?.apply(ctx);
