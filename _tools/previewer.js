@@ -38,7 +38,13 @@
     if (fitted.screenH !== screenH) { el.screen.style.height = `${screenH}px`; fitted.screenH = screenH; }
     send({ redlined: 'scale', scale: k });
   };
-  new ResizeObserver(fit).observe(player);
+  let fitQueued = false;
+  const fitLater = () => {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; fit(); });
+  };
+  new ResizeObserver(fitLater).observe(player);
   addEventListener('message', ({ source, data }) => {
     if (source !== el.stage.contentWindow) return;
     // The stage asks for the scale when it mounts; the page may not have posted its first message before that.
