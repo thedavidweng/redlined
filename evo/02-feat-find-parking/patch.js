@@ -15,8 +15,8 @@
   // A lot's hours ("Open 24/7", "Open 6am–11pm") against the clock. ?now=<ISO local time> freezes it, like Modo, so a clip does not depend on the recording hour.
   const hour = (n, ap) => (+n % 12) + (/pm/i.test(ap) ? 12 : 0);
   const span = hours => { const m = /(\d+)\s*(am|pm)\W+(\d+)\s*(am|pm)/i.exec(hours); return m ? { from: hour(m[1], m[2]), to: hour(m[3], m[4]), until: `${m[3]}${m[4].toLowerCase()}` } : null; };
-  function openAt(hours, date) {
-    const s = span(hours), t = date.getHours() + date.getMinutes() / 60;
+  function openAt(s, date) {
+    const t = date.getHours() + date.getMinutes() / 60;
     return !s || (t >= s.from && t < s.to);
   }
 
@@ -31,14 +31,14 @@
     const ease = t => 1 - (1 - t) ** 3;
     const stamp = new URLSearchParams(location.search).get('now');
     const now = () => stamp && !isNaN(new Date(stamp)) ? new Date(stamp) : new Date();
+    const lotSpans = new Map(data.parking.features.map(f => [f.properties.n, span(f.properties.hours)]));
 
     // Where a trip may end: the Evo lots that are open now and the eligible meters, each only if it has a precomputed route (the candidates).
     const places = () => {
       const at = now(), out = [];
       for (const f of data.parking.features) {
-        const p = f.properties, route = routes.lots[p.n];
-        if (!route || !openAt(p.hours, at)) continue;
-        const s = span(p.hours);
+        const p = f.properties, route = routes.lots[p.n], s = lotSpans.get(p.n);
+        if (!route || !openAt(s, at)) continue;
         out.push({ key: `lot${p.n}`, lot: p.n, route, coordinates: f.geometry.coordinates, title: p.name.split(':')[0],
           why: s ? `Evo reserved, until ${s.until}` : 'Evo reserved spots' });
       }
@@ -102,7 +102,7 @@
       if (!picked) return;
       // The route and the few other places closest by driving time, so the alternatives are in view (at most the zoom of a selected car).
       const line = picked.route.coordinates, bounds = line.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(line[0], line[0]));
-      for (const p of [...open].sort((a, b) => a.route.duration - b.route.duration).slice(0, NEAR)) bounds.extend(p.coordinates);
+      for (const p of open.slice(0, NEAR)) bounds.extend(p.coordinates);
       const height = mapEl.clientHeight, top = edge($('.mode')).bottom + 16 + PIN_H, barTop = edge(tabs).top - 12 - bar.offsetHeight;  // the bar's resting place (it may still be mid-transition)
       const cam = map.cameraForBounds(bounds, { padding: { top, bottom: height - barTop + 28, left: 56, right: 56 }, maxZoom: data.SELECTED_ZOOM });
       if (cam) map.easeTo({ center: cam.center, zoom: cam.zoom, duration: animate && !still ? 800 : 0, easing: ease });
@@ -110,8 +110,9 @@
 
     // Parking mode. The trip sheet slides away (CSS), the rail fades, cars and chargers step aside, the Evo lots stay (a little larger) and the dots come in.
     const LOTS = ['evo-parking', 'evo-parking-selected'];
-    let active = false, picked = null, saved = null, open = [];
+    let active = false, picked = null, saved = null, open = [], lotsById = new Map(), metersById = new Map();
     const minutes = r => Math.max(1, Math.round(r.duration / 60));
+    const placeAt = hit => hit.layer.id === 'ef-meters' ? metersById.get(hit.properties.id) : lotsById.get(hit.properties.n);
     function pick(place, animate = true) {
       if (picked?.lot != null) map.setFeatureState({ source: 'evo-parking', id: picked.lot + 1 }, { selected: false });
       picked = place;
@@ -127,8 +128,13 @@
     }
     function enter() {
       if (active) return;
-      open = places();
+      open = places().sort((a, b) => a.route.duration - b.route.duration);
       if (!open.length) return;
+      lotsById = new Map(); metersById = new Map();
+      for (const place of open) {
+        if (place.lot != null) { if (!lotsById.has(place.lot)) lotsById.set(place.lot, place); }
+        else if (!metersById.has(place.meter)) metersById.set(place.meter, place);
+      }
       active = true;
       saved = { center: map.getCenter().toArray(), zoom: map.getZoom() };
       for (const id of ['ef-route', 'ef-meters', 'ef-pick']) map.setLayoutProperty(id, 'visibility', 'visible');
@@ -137,7 +143,7 @@
       for (const id of LOTS) { map.setFilter(id, ok); map.setLayoutProperty(id, 'icon-size', 1.2); }
       root.classList.add('ef-on'); bar.setAttribute('aria-hidden', 'false');
       tween('dots', 0, 1, 400, setDots);
-      pick(open.reduce((a, b) => b.route.duration < a.route.duration ? b : a));  // the nearest by driving time
+      pick(open[0]);  // the nearest by driving time
     }
     function exit() {
       if (!active) return;
@@ -166,7 +172,7 @@
       const r = mapEl.getBoundingClientRect(), k = scale(), x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;  // screen px -> map px
       let best = null, away = 1e9;
       for (const hit of map.queryRenderedFeatures([[x - 22, y - 22], [x + 22, y + 22]], { layers: ['ef-meters', ...LOTS] })) {
-        const place = open.find(p => hit.layer.id === 'ef-meters' ? p.meter === hit.properties.id : p.lot === hit.properties.n);
+        const place = placeAt(hit);
         if (!place) continue;
         const p = map.project(place.coordinates), d = Math.hypot(p.x - x, p.y - (place.lot != null ? 20 : 0) - y);
         if (d < away) { best = place; away = d; }
@@ -177,7 +183,7 @@
       map.on('mousemove', e => {
         if (!active) return;
         const hits = map.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers: ['ef-meters', ...LOTS] });
-        map.getCanvas().style.cursor = hits.some(h => open.some(p => h.layer.id === 'ef-meters' ? p.meter === h.properties.id : p.lot === h.properties.n)) ? 'pointer' : '';
+        map.getCanvas().style.cursor = hits.some(h => placeAt(h)) ? 'pointer' : '';
       });
     }
     // Escape closes the action sheet first, then parking mode, before the mock's own Escape.

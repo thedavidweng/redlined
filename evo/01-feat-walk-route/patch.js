@@ -14,6 +14,8 @@
   async function apply({ root, map, data }) {
     await routesLoaded;
     const routes = globalThis.EvoRoutes ?? [];
+    const carByPlate = new Map();
+    data.vehicles.features.forEach((f, n) => { if (!carByPlate.has(f.properties.plate)) carByPlate.set(f.properties.plate, n); });
     const $ = q => root.querySelector(q), $$ = q => [...root.querySelectorAll(q)];
     const mapEl = map.getContainer(), sheetEl = $('.sheet');
     const scale = () => globalThis.IosDevice?.scale() ?? 1;
@@ -33,8 +35,8 @@
     // The selected car, or null: only the car pane has a route (parking and trip panes are left alone). The plate identifies the car; the sheet fills it before the class changes.
     const selected = () => {
       if (root.dataset.kind !== 'car' || !root.classList.contains('is-selected')) return null;
-      const n = data.vehicles.features.findIndex(f => f.properties.plate === $('[data-plate]').textContent);
-      return n < 0 || !routes[n] ? null : n;
+      const n = carByPlate.get($('[data-plate]').textContent);
+      return n == null || !routes[n] ? null : n;
     };
 
     // The route: a black dotted line from the user dot to the car, under every marker, faded with a short ease-out.
@@ -60,7 +62,15 @@
 
     // Map pixels of an element's edges, measured live (the phone may be scaled on screen, and fonts and frames settle late).
     const edge = el => { const r = el.getBoundingClientRect(), m = mapEl.getBoundingClientRect(), k = scale(); return { top: (r.top - m.top) / k, bottom: (r.bottom - m.top) / k }; };
-    const boundsOf = route => route.coordinates.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(route.coordinates[0], route.coordinates[0]));
+    const routeBounds = new WeakMap();
+    const boundsOf = route => {
+      let bounds = routeBounds.get(route);
+      if (!bounds) {
+        bounds = route.coordinates.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(route.coordinates[0], route.coordinates[0]));
+        routeBounds.set(route, bounds);
+      }
+      return bounds;
+    };
 
     // Frame the walk between the mode pill and the top of the compact sheet. The pin hangs 42.5 pt above its tip, so the top padding makes room for it. Never zooms in past the
     // selected zoom. Below the floor (the strip is small, a very wide view looks empty) the car takes the edge of the strip on its side of the user dot and the dot falls where it may.

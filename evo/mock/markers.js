@@ -19,23 +19,14 @@ globalThis.EvoMarkers = (() => {
     g.fillStyle = fill; g.fill(); g.lineWidth = 1; g.strokeStyle = '#000'; g.stroke();
     car(g, 6.500, 12.500, 1.050, ink);
   }
-  function sign(g, w, h) {
-    g.beginPath(); g.roundRect(1, 1, w - 2, h - 6, 5); g.fillStyle = '#c9ecf8'; g.fill(); g.lineWidth = 1.500; g.strokeStyle = '#000'; g.stroke();
-    g.fillStyle = '#000'; g.fillRect(w / 2 - 1.200, h - 5.500, 2.400, 5.500);
-  }
-  function parking(g) {
-    sign(g, 26, 40);
-    g.beginPath(); g.arc(13, 11, 7.500, 0, 2 * Math.PI); g.fillStyle = '#000'; g.fill();
-    g.fillStyle = '#fff'; g.font = '600 11px -apple-system, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 13, 11.500);
-    car(g, 3.500, 22, .95, '#000');
-  }
-  function parkingSelected(g) {  // the tapped sign, as the reference shows it: black with a cyan edge, stem, P disc and car
-    const w = 26, h = 40, cyan = '#00b5e6';
-    g.beginPath(); g.roundRect(1, 1, w - 2, h - 6, 5); g.fillStyle = '#000'; g.fill(); g.lineWidth = 1.800; g.strokeStyle = cyan; g.stroke();
-    g.fillStyle = cyan; g.fillRect(w / 2 - 1.200, h - 5.500, 2.400, 5.500);
-    g.beginPath(); g.arc(13, 11, 7.500, 0, 2 * Math.PI); g.fill();
-    g.fillStyle = '#000'; g.font = '600 11px -apple-system, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 13, 11.500);
-    car(g, 3.500, 22, .95, cyan);
+  function drawParkingSign(g, selected) {  // the tapped sign is black with a cyan edge, stem, P disc and car; the resting sign is pale cyan with black ink
+    const w = 26, h = 40, cyan = '#00b5e6', ink = selected ? cyan : '#000';
+    g.beginPath(); g.roundRect(1, 1, w - 2, h - 6, 5);
+    g.fillStyle = selected ? '#000' : '#c9ecf8'; g.fill(); g.lineWidth = selected ? 1.800 : 1.500; g.strokeStyle = ink; g.stroke();
+    g.fillStyle = ink; g.fillRect(w / 2 - 1.200, h - 5.500, 2.400, 5.500);
+    g.beginPath(); g.arc(13, 11, 7.500, 0, 2 * Math.PI); g.fillStyle = ink; g.fill();
+    g.fillStyle = selected ? '#000' : '#fff'; g.font = '600 11px -apple-system, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 13, 11.500);
+    car(g, 3.500, 22, .95, ink);
   }
   function charging(g) {  // a plug, pale cyan with a cyan edge, and a black bolt
     g.beginPath(); g.roundRect(4, 11, 18, 14, 7); g.moveTo(8, 12); g.lineTo(8, 2); g.moveTo(18, 12); g.lineTo(18, 2);
@@ -46,7 +37,7 @@ globalThis.EvoMarkers = (() => {
 
   async function add(map, data) {
     for (const [id, w, h, paint] of [['evo-car', 34, 42.5, g => balloon(g, '#000', '#00b9e3')], ['evo-car-selected', 34, 42.5, g => balloon(g, '#00b5e6', '#000')],
-      ['evo-parking', 26, 40, parking], ['evo-parking-selected', 26, 40, parkingSelected], ['evo-charging', 26, 36, charging]]) draw(map, id, w, h, paint);
+      ['evo-parking', 26, 40, g => drawParkingSign(g, false)], ['evo-parking-selected', 26, 40, g => drawParkingSign(g, true)], ['evo-charging', 26, 36, charging]]) draw(map, id, w, h, paint);
     // The rider: Mapbox's puck, a blue dot with a white edge and a soft shadow, no heading cone.
     draw(map, 'evo-user', 32, 32, g => {
       const disc = (r, fill) => { g.beginPath(); g.arc(16, 16, r, 0, 2 * Math.PI); g.fillStyle = fill; g.fill(); };

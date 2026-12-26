@@ -57,10 +57,9 @@
     map.setLayoutProperty('evo-parking-selected', 'icon-image', image('evo-parking-selected'));
 
     // The card: a second pill next to the hours pill, on the compact sheet and on the full card. The hours pill moves into a flex row with it, so CSS lays them out.
-    const spot = () => {
-      const name = root.querySelector('.pane-parking [data-pname]').textContent;
-      return data.parking.features.find(f => f.properties.name === name)?.properties;
-    };
+    const spotsByName = new Map();
+    data.parking.features.forEach(f => { if (!spotsByName.has(f.properties.name)) spotsByName.set(f.properties.name, f.properties); });
+    const spot = () => spotsByName.get(root.querySelector('.pane-parking [data-pname]').textContent);
     const pills = [...root.querySelectorAll('.pane-parking, .full-parking .card')].map(host => {
       const hours = host.querySelector('.open'), row = Object.assign(document.createElement('div'), { className: 'ep-row' }), el = Object.assign(document.createElement('span'), { className: 'ep-level' });
       hours.before(row); row.append(hours, el);
