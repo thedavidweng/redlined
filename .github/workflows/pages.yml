@@ -46,7 +46,7 @@ jobs:
   deploy:
     needs: validate
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
       contents: read
